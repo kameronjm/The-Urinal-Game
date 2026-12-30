@@ -632,6 +632,11 @@
       else deal();
     }
 
+    function quit() {
+      if (run.score) results(run, seed, moves, venue);
+      else menu();
+    }
+
     /*
      * CLEAR pauses the game but not your bladder, or everybody would stop to
      * think. Once it is full, so is the pause. When it is the phone that gets in
@@ -656,10 +661,7 @@
         };
         paused = numbered([
           ['RESUME', resume],
-          ['QUIT', function () {
-            if (run.score) results(run, seed, moves, venue);
-            else menu();
-          }]
+          ['QUIT', quit]
         ], resume, byPhone && HASTE_MS); // that 2 was meant for a urinal
         paused.end = resume;
         guardBack(false);
@@ -720,7 +722,7 @@
         inVenue++;
         E.step(run, scene, move[0], move[1]);
       });
-      if (run.over || saved.done) { results(run, seed, moves, venue); return; }
+      if (run.over || saved.done) { quit(); return; }
     }
     guardBack(true);
     hud();
@@ -743,7 +745,8 @@
   function pickUp() {
     var saved = null;
     try { saved = JSON.parse(load('run')); } catch (e) { /* nothing there */ }
-    if (!saved || saved.v !== E.VERSION || Date.now() - saved.at > DAY_MS || !E.replay(saved.seed, saved.moves)) return false;
+    if (!saved || saved.v !== E.VERSION || !E.replay(saved.seed, saved.moves)) return false;
+    if (Date.now() - saved.at > DAY_MS) saved.done = true; // too long ago to play on, but the points still count
     rush(saved);
     return true;
   }
