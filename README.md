@@ -28,10 +28,11 @@ There is nothing to build. In the repository on GitHub: **Settings → Pages →
 ## Leaderboard
 
 GitHub Pages can only hand out files, and a page that could write to the repository would be handing its password to
-every visitor. So scores go to a Google Sheet you own, through a small script. Until you set it up, each player's
-scores stay on their own device.
+every visitor. So scores go to a Google Sheet, through a small script. This game already has both: the address of its
+script is in [`config.js`](config.js).
 
-On a computer, signed in to a personal Google account (work and school accounts often block step 3):
+If you copy the game, put your own address there, or none (`''`) to keep each player's scores on their own device. To
+make a leaderboard, on a computer, signed in to a personal Google account (work and school accounts often block step 3):
 
 1. Create a new Google Sheet.
 2. **Extensions → Apps Script.** Select everything in the editor, paste [`backend/Code.gs`](backend/Code.gs) over it and
