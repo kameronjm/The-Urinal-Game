@@ -547,7 +547,8 @@
     function choose(c) {
       var now = performance.now();
       var ms = Math.round(now - since);
-      if (state !== 'ask' || ms < E.MIN_MS || now - resumedAt < GHOST_MS) return;
+      if (state !== 'ask' || ms < E.MIN_MS) return;
+      if (c !== E.TIMEOUT && now - resumedAt < GHOST_MS) return; // a double tap on RESUME
       if (ms > scene.limit) c = E.TIMEOUT;
       if (c === E.TIMEOUT || interrupted) ms = scene.limit;
       moves.push([c, ms]);
