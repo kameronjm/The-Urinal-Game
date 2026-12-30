@@ -423,7 +423,8 @@ test('rubbish in storage is ignored', async () => {
 // ---------------------------------------------------------------- the owner
 
 test('the console tells the owner about a wrong address or an old script', async () => {
-  for (const url of ['', EXEC, ` ${EXEC} `, 'http://localhost:8001/macros/s/dev/exec']) {
+  for (const url of ['', EXEC, ` ${EXEC} `, 'http://localhost:8001/macros/s/dev/exec',
+    'https://script.google.com/a/macros/example.com/s/AKfycb_09-xyz/exec']) {
     assert.deepEqual(open({ url }).warnings, []);
   }
   const sheet = 'https://docs.google.com/spreadsheets/d/1a2b/edit';

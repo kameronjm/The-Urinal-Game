@@ -118,11 +118,10 @@ class Sheet {
 }
 
 class Book {
-  constructor(google, id) {
-    Object.assign(this, { google, id, sheets: [new Sheet(google, 'Sheet1')] });
+  constructor(google) {
+    Object.assign(this, { google, sheets: [new Sheet(google, 'Sheet1')] });
   }
 
-  getId() { return this.id; }
   getSheetByName(name) {
     if (this.google.broken) throw new Error('Service Spreadsheets failed while accessing document');
     return this.sheets.find((sheet) => sheet.name === name) || null;
@@ -140,12 +139,10 @@ class Book {
  * Google's services, as far as Code.gs uses them, and the script running on top.
  * Anything it reaches for that is not here (a browser global, a service that
  * would need another permission) fails, as it should.
- *
- * attached: made from a Sheet (true) or as a script on its own (false).
  */
-export function fakeGoogle({ code = read(CODE), attached = true } = {}) {
+export function fakeGoogle({ code = read(CODE) } = {}) {
   const google = {
-    books: [],
+    book: null,        // the spreadsheet that the script was made from
     cache: new Map(),
     properties: new Map(),
     ahead: 0,          // milliseconds the clock has been moved forward
@@ -156,18 +153,14 @@ export function fakeGoogle({ code = read(CODE), attached = true } = {}) {
     broken: false,     // set this and the Sheet is unreachable
     sticky: true,      // Plain text cells keep a leading apostrophe
     now: () => Date.now() + google.ahead,
-    sheet: (name = 'Scores') => google.books[0].sheets.find((sheet) => sheet.name === name),
+    sheet: (name = 'Scores') => google.book.sheets.find((sheet) => sheet.name === name),
     writing: () => {
       if (!google.locked) throw new Error('Wrote to the Sheet without holding the lock');
       google.unsaved = true;
     }
   };
-  if (attached) google.books.push(new Book(google, 'attached'));
+  google.book = new Book(google);
 
-  // @OnlyCurrentDoc trades the right to open any spreadsheet for the right to open this one.
-  const needsEverySheet = (method) => {
-    if (code.includes('@OnlyCurrentDoc')) throw new Error(`Specified permissions are not sufficient to call SpreadsheetApp.${method}.`);
-  };
   const cache = {
     get: (key) => {
       const entry = google.cache.get(key);
@@ -188,23 +181,13 @@ export function fakeGoogle({ code = read(CODE), attached = true } = {}) {
   const services = {
     SpreadsheetApp: {
       WrapStrategy: { CLIP: 'CLIP' },
-      getActiveSpreadsheet: () => (attached ? google.books[0] : null),
-      create: () => {
-        needsEverySheet('create');
-        google.books.push(new Book(google, `book-${google.books.length + 1}`));
-        return google.books.at(-1);
-      },
-      openById: (id) => {
-        needsEverySheet('openById');
-        return google.books.find((book) => book.id === id);
-      },
+      getActiveSpreadsheet: () => google.book,
       flush: () => { google.unsaved = false; }
     },
     CacheService: { getScriptCache: () => cache },
     LockService: { getScriptLock: () => lock, getDocumentLock: () => null },
     PropertiesService: {
       getScriptProperties: () => ({
-        getProperty: (key) => google.properties.get(key) ?? null,
         setProperty: (key, value) => { google.properties.set(key, value); }
       })
     },

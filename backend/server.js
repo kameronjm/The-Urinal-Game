@@ -207,30 +207,11 @@ function ahead_(a, b) {
 
 // --------------------------------------------------------------- the Sheet
 
-/*
- * Normally the Sheet this script was made from. A script made on its own has
- * none, so it creates one and remembers which. For that it has to be allowed to
- * open every Sheet the owner has, a right that the first line of Code.gs turns
- * down, so the owner has to delete that line first.
- */
-function book_() {
-  const attached = SpreadsheetApp.getActiveSpreadsheet();
-  if (attached) return attached;
-  const memory = PropertiesService.getScriptProperties();
-  const id = memory.getProperty('SHEET_ID');
-  try {
-    if (id) return SpreadsheetApp.openById(id);
-    const made = SpreadsheetApp.create('The Urinal Game leaderboard');
-    memory.setProperty('SHEET_ID', made.getId());
-    return made;
-  } catch (err) {
-    throw new Error('This script does not belong to a Sheet. Start again from a Google Sheet, under ' +
-      'Extensions > Apps Script, or delete the first line of the code and deploy a new version. (' + err + ')');
-  }
-}
-
 function sheet_() {
-  const book = book_();
+  const book = SpreadsheetApp.getActiveSpreadsheet();
+  if (!book) {
+    throw new Error('This script does not belong to a Sheet. Start again from a Google Sheet, under Extensions > Apps Script.');
+  }
   const sheet = book.getSheetByName(TAB) || book.insertSheet(TAB, 0);
   if (sheet.getLastRow()) return sheet;
   const height = sheet.getMaxRows();

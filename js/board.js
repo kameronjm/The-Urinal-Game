@@ -213,7 +213,8 @@
     });
   }
 
-  if (url && !/\/macros\/s\/[\w-]+\/exec$/.test(url)) {
+  // With a work account the owner's domain is in there as well.
+  if (url && !/\/macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(url)) {
     console.warn('leaderboardUrl in config.js does not look like a web app URL. Those end in /macros/s/.../exec');
   }
 

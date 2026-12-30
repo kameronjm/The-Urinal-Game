@@ -28,10 +28,6 @@ const HEADER = `/** @OnlyCurrentDoc */
  * To check it, open that URL in a private window. It should show text starting
  * with {"ok":true and there should be a Scores tab in your Sheet.
  *
- * WITHOUT A SHEET: a script made at script.google.com can make its own, called
- * The Urinal Game leaderboard, if you delete the first line of this file. Google
- * then asks for access to all your Sheets, so starting from one is better.
- *
  * TAKING A SCORE DOWN: type anything in its Hide column, or delete the row. The
  * board follows within a minute. Sort and edit the rows as you like, but leave the
  * columns where they are. To look something up use a filter view, because an

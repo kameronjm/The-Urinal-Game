@@ -343,7 +343,7 @@ for (const [what, [edit, all, week = all]] of Object.entries(EDITS)) {
 
 test('nothing breaks when the owner clears or deletes the whole tab', () => {
   const clear = (google) => google.sheet().lines.forEach((line) => line.forEach((cell) => { cell.value = ''; }));
-  const remove = (google) => { google.books[0].sheets.shift(); };
+  const remove = (google) => { google.book.sheets.shift(); };
   for (const wipe of [clear, remove]) {
     const google = threeScores();
     wipe(google);
@@ -426,15 +426,9 @@ test('when Google trips up, the player gets JSON and the owner a note', () => {
   assert.equal(google.post(entry(run(12), 'DAN')).rank, 1, 'the lock was let go');
 });
 
-test('a script without a Sheet makes its own, once it is allowed to', () => {
-  const blocked = fakeGoogle({ attached: false });
-  assert.deepEqual(blocked.get(), { ok: false, error: 'server' });
-  assert.match(blocked.properties.get('LAST_ERROR'), /Start again from a Google Sheet.*or delete the first line/);
-
-  const google = fakeGoogle({ attached: false, code: read(CODE).replace(/^.*\n/, '') });
-  assert.equal(google.get().ok, true);
-  google.post(entry(run(3)));
-  google.ahead += MINUTE;
-  assert.deepEqual(names(google.get().all), ['ANN']);
-  assert.equal(google.books.length, 1);
+test('a script that was not made from a Sheet tells the owner', () => {
+  const google = fakeGoogle();
+  google.book = null;
+  assert.deepEqual(google.get(), { ok: false, error: 'server' });
+  assert.match(google.properties.get('LAST_ERROR'), /Start again from a Google Sheet/);
 });
