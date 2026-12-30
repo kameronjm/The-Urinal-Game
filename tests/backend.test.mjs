@@ -88,6 +88,17 @@ test('a player is known by the start of a SHA-256, and the secret behind it stay
   for (const name of players) assert.ok(!everywhere.includes(pidOf(name)));
 });
 
+test('friends who share a phone each get their own row', () => {
+  const google = fakeGoogle();
+  const post = (scenes, name) => google.post(entry(run(scenes), 'one phone', { name }));
+  assert.deepEqual(post(8, 'BOB'), { ok: true, score: run(8).score, rank: 1, players: 1, best: run(8).score });
+  assert.deepEqual(post(4, 'ANN'), { ok: true, score: run(4).score, rank: 2, players: 2, best: run(4).score });
+  assert.deepEqual(post(9, 'ANN'), { ok: true, score: run(9).score, rank: 1, players: 2, best: run(9).score });
+  assert.equal(post(3, 'bob ').rank, 2, 'the same Bob');
+  const { all, week } = google.get();
+  assert.deepEqual([names(all), names(week)], [['ANN', 'BOB'], ['ANN', 'BOB']]);
+});
+
 test('one row per player, their best, and the first to a score stays in front', () => {
   const google = fakeGoogle();
   for (const [name, scenes] of [['ANN', 5], ['BOB', 8], ['CAT', 8], ['ANN', 6], ['ANN', 4]]) {
@@ -200,7 +211,7 @@ test('a run that earned nothing is not recorded', () => {
 test('a page with other rules is told so', () => {
   const google = fakeGoogle();
   for (const v of [Engine.VERSION + 1, Engine.VERSION - 1, 0.5]) {
-    assert.deepEqual(google.post(entry(run(3), 'ANN', { v })), { ok: false, error: 'version' });
+    assert.deepEqual(google.post(entry(run(3), 'ANN', { v })), { ok: false, error: 'version', v: Engine.VERSION });
   }
 });
 

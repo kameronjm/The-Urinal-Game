@@ -522,7 +522,8 @@ function locked_(work) {
 function submit_(e) {
   const sent = parse_(e);
   if (!sent) return refuse_('invalid');
-  if (sent.v !== UrinalEngine.VERSION) return refuse_('version');
+  // With ours in the answer the page can tell which of us is behind.
+  if (sent.v !== UrinalEngine.VERSION) return Object.assign(refuse_('version'), { v: UrinalEngine.VERSION });
   const name = cleanName_(sent.name) || 'ANON';
   if (isRude_(name)) return refuse_('name');
   const run = UrinalEngine.replay(sent.seed, sent.moves);
@@ -539,7 +540,7 @@ function submit_(e) {
     if (!row) {
       row = {
         line: scores.free, at: Date.now(), name: name, score: run.score, scenes: run.scenes,
-        streak: run.bestStreak, tag: tag, player: tag, hidden: false
+        streak: run.bestStreak, tag: tag, player: player_(tag, name), hidden: false
       };
       write_(sheet, row, JSON.stringify({ seed: sent.seed, moves: sent.moves }));
       rows.push(row);
@@ -549,7 +550,7 @@ function submit_(e) {
 
     // A run the owner has hidden still gets an ordinary answer. Hiding is meant to be quiet.
     const ranking = ranking_(rows.concat(Object.assign({}, row, { hidden: false })), -Infinity);
-    const rank = ranking.findIndex((r) => r.player === tag) + 1;
+    const rank = ranking.findIndex((r) => r.player === row.player) + 1;
     const answer = {
       ok: true, score: row.score, rank: rank, players: ranking.length, best: ranking[rank - 1].score
     };
@@ -580,6 +581,11 @@ function tag_(pid) {
     .slice(0, 5)
     .map((byte) => ('0' + (byte & 255).toString(16)).slice(-2))
     .join('');
+}
+
+// Friends pass a phone around, so another name on the same phone is another player.
+function player_(tag, name) {
+  return tag + ' ' + name;
 }
 
 /*
@@ -688,15 +694,16 @@ function readScores_(sheet) {
     const score = Number(String(line[2]));
     if (!(score > 0 && isFinite(score))) return;
     const tag = String(line[5]).slice(0, 10);
+    const name = cleanName_(String(line[1])) || 'ANON';
     rows.push({
       line: i + 1,
       at: new Date(line[0]).getTime() || 0,
-      name: cleanName_(String(line[1])) || 'ANON',
+      name: name,
       score: score,
       scenes: Number(line[3]) || 0,
       streak: Number(line[4]) || 0,
       tag: tag,
-      player: tag || 'line ' + i, // typed in by hand: a player of their own
+      player: tag ? player_(tag, name) : 'line ' + i, // typed in by hand: a player of their own
       hidden: hidden
     });
   });

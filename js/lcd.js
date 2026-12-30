@@ -83,30 +83,12 @@
     if (x >= 0 && y >= 0 && x < this.w && y < this.h) this.buf[y * this.w + x] = shade;
   };
 
-  Lcd.prototype.get = function (x, y) {
-    return x >= 0 && y >= 0 && x < this.w && y < this.h ? this.buf[y * this.w + x] : BLANK;
-  };
-
   Lcd.prototype.rect = function (x, y, w, h, shade) {
     var x0 = Math.max(0, x);
     var x1 = Math.min(this.w, x + w);
     var y1 = Math.min(this.h, y + h);
     if (x1 <= x0) return;
     for (var j = Math.max(0, y); j < y1; j++) this.buf.fill(shade, j * this.w + x0, j * this.w + x1);
-  };
-
-  Lcd.prototype.frame = function (x, y, w, h, shade) {
-    this.rect(x, y, w, 1, shade);
-    this.rect(x, y + h - 1, w, 1, shade);
-    this.rect(x, y, 1, h, shade);
-    this.rect(x + w - 1, y, 1, h, shade);
-  };
-
-  // Checkerboard fill, for in-between shades and texture.
-  Lcd.prototype.dither = function (x, y, w, h, shade) {
-    for (var j = y; j < y + h; j++) {
-      for (var i = x + ((x + j) & 1); i < x + w; i += 2) this.set(i, j, shade);
-    }
   };
 
   /*
@@ -144,10 +126,6 @@
         if (this.buf[k] <= INK) this.buf[k] = INK - this.buf[k];
       }
     }
-  };
-
-  Lcd.prototype.textWidth = function (str) {
-    return String(str).length * 4 - 1;
   };
 
   // Tiny 3x5 capitals. x is the left edge.

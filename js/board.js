@@ -16,10 +16,14 @@
   var RETRY_MS = 60000;      // and whatever is still waiting then, every minute
   var HEAD_START_MS = 4000;  // how long a board waits for a score that is on its way
 
-  // Sending these again would get the same answer. Any other trouble passes.
+  // Sending these again would get the same answer. Any other trouble passes, and
+  // so does a script that is older than this page: its owner will get round to it.
   var FINAL = ['invalid', 'version', 'name'];
 
-  var url = String((window.UG_CONFIG || {}).leaderboardUrl || '').trim();
+  // Pasting it with quotes around it, inside the quotes that are there, is easily done.
+  var url = String((window.UG_CONFIG || {}).leaderboardUrl || '').replace(/^[\s'"]+|[\s'"]+$/g, '');
+  // With a work account the owner's domain is in there as well.
+  var badUrl = Boolean(url) && !/\/macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(url);
 
   // ---------------------------------------------------------------- storage
 
@@ -147,7 +151,7 @@
     if (sending[seed]) return sending[seed];
     save('queue', others(entry).concat(entry));
     sending[seed] = request(JSON.stringify(Object.assign({ pid: pid() }, entry))).then(function (answer) {
-      if (!answer.ok && FINAL.indexOf(answer.error) < 0) throw new Error(answer.error);
+      if (!answer.ok && (FINAL.indexOf(answer.error) < 0 || answer.v < VERSION)) throw new Error(answer.error);
       save('queue', others(entry));
       return answer.ok
         ? { state: 'ok', rank: answer.rank, players: answer.players, best: answer.best }
@@ -213,13 +217,12 @@
     });
   }
 
-  // With a work account the owner's domain is in there as well.
-  if (url && !/\/macros\/([\w.-]+\/)?s\/[\w-]+\/exec$/.test(url)) {
+  if (badUrl) {
     console.warn('leaderboardUrl in config.js does not look like a web app URL. Those end in /macros/s/.../exec');
   }
 
   UG.board = {
-    online: Boolean(url),
+    online: Boolean(url), badUrl: badUrl,
     name: name, setName: setName, cleanName: cleanName, tag: tag,
     local: local, addLocal: addLocal,
     cached: cached, fetch: fetchBoard, submit: submit, flush: flush

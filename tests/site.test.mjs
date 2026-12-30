@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import vm from 'node:vm';
 
+const Engine = createRequire(import.meta.url)('../js/engine.js');
 const root = new URL('../', import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
 const has = (path) => existsSync(new URL(path, root));
@@ -59,17 +61,36 @@ function rows(text, indent = 0) {
 
 const drawAll = (fn) => new Set(Array.from({ length: 400 }, fn));
 
+// The rule quoted after every mistake there is to make, and whether "IT WAS DOOR" goes in front or "IT WAS 3".
+function lessons() {
+  const found = new Set();
+  for (let seed = 0; seed < 60; seed++) {
+    const deck = Engine.createDeck(seed);
+    for (let i = 0; i < 60; i++) {
+      const scene = deck.next();
+      const { best, room, tie } = Engine.analyze(scene.slots, scene.door);
+      const why = Engine.deciding(scene.slots, scene.door);
+      for (const choice of [Engine.TIMEOUT, ...scene.slots.keys(), scene.slots.length]) {
+        const { ok, reason } = Engine.judge(scene, choice);
+        if (ok) continue;
+        const rule = UG.lines.ruleFor(reason, why === 'squeeze' && tie ? 'tie' : why, room);
+        found.add(`${best === scene.slots.length ? 10 : 7}|${rule}`);
+      }
+    }
+  }
+  return [...found].map((lesson) => lesson.split('|'));
+}
+
 test('every message fits the smallest screen', () => {
   const L = UG.lines;
   const fits = (text, max, indent) => assert.ok(rows(text, indent) <= max, `more than ${max} lines: "${text}"`);
-  for (const why of ['room', 'tie', 'squeeze', 'leave', 'big', 'talker', 'empty']) {
+  for (const why of ['room', 'far', 'tie', 'squeeze', 'leave', 'big', 'talker', 'empty']) {
     for (const text of drawAll(() => L.right(why))) fits(text, 3);
   }
-  for (const why of ['timeout', 'taken', 'broken', 'left', 'big', 'talker', 'boxed', 'close', 'tie']) {
+  for (const why of ['timeout', 'taken', 'broken', 'left', 'big', 'talker', 'boxed', 'cornered', 'close', 'tie']) {
     for (const text of drawAll(() => L.wrong(why))) fits(text, 2);
-    // "DOOR " in inverse video goes in front of the rule.
-    for (const deciding of ['room', 'tie', 'squeeze', 'leave', 'big', 'talker', 'empty']) fits(L.ruleFor(why, deciding), 2, 5);
   }
+  for (const [indent, rule] of lessons()) fits(rule, 2, Number(indent));
   for (const text of drawAll(L.mutter)) fits(text, 3);
   for (const reason of ['taken', 'left']) for (const text of drawAll(() => L.retry(reason))) fits(text, 4);
   for (const { open, right, wrong } of L.classic) { fits(open, 4); fits(right, 3); fits(wrong, 3); }

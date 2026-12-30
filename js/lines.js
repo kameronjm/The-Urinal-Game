@@ -1,7 +1,10 @@
 /*
- * Every line the calculator says. The smallest screens fit four lines of 22
- * characters, and an answer has to share them: right() gets three of the four,
- * wrong() gets two and the rule gets the other two.
+ * What the calculator says: the jokes, the verdicts and the venue cards. Menus,
+ * the house rules and other fixed texts are in main.js.
+ *
+ * The smallest screens fit four lines of 22 characters, and an answer has to
+ * share them: right() gets three of the four, wrong() gets two and the rule gets
+ * the other two.
  */
 (function (UG) {
   'use strict';
@@ -52,7 +55,7 @@
       'You gave The Big Guy his space. Everybody wins.',
       'Not next to him. Never next to him.',
       'The Big Guy nods. You have earned that nod.',
-      'He needs both armrests. You knew that.'
+      'He likes his space. You knew that.'
     ],
     talker: [
       'Out of range. He is telling the wall about his boat.',
@@ -194,7 +197,7 @@
     office: { name: 'OFFICE', isNew: 'THE BIG GUY', card: 'Never stand next to him.' },
     bar: { name: 'BAR', isNew: 'THE DOOR MOVES', card: 'Check which end it is on.' },
     gas: { name: 'GAS STATION', isNew: 'OUT OF ORDER', card: 'Cannot be used. Still counts as a gap.' },
-    airport: { name: 'AIRPORT', isNew: 'THE TALKER', card: 'Keep two urinals between you and him, taken or not.' },
+    airport: { name: 'AIRPORT', isNew: 'THE TALKER', card: 'Stay three spots from him: two urinals between, taken or not.' },
     stadium: { name: 'STADIUM', isNew: 'HALFTIME', card: 'Seven urinals. Everybody at once.' },
     overtime: { name: 'OVERTIME', isNew: 'LESS TIME', card: 'Same rules, faster every scene.' }
   };
@@ -211,14 +214,16 @@
     [0, 'PLEASE USE THE STALLS']
   ];
 
-  var last = {};
+  var recent = {};
 
-  // A random line from a list, never the same one twice in a row.
+  // A random line from a list, but none of the last few.
   function pick(list, key) {
-    var i = Math.floor(Math.random() * list.length);
-    if (list.length > 1 && i === last[key]) i = (i + 1) % list.length;
-    last[key] = i;
-    return list[i];
+    var heard = recent[key] = recent[key] || [];
+    var fresh = list.filter(function (line) { return heard.indexOf(line) < 0; });
+    var line = fresh[Math.floor(Math.random() * fresh.length)];
+    heard.push(line);
+    if (heard.length > list.length / 2) heard.shift();
+    return line;
   }
 
   // The rule to quote after a mistake: the one that was broken, or else the one

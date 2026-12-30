@@ -259,13 +259,22 @@ for (const [what, network] of Object.entries(PASSING)) {
 }
 
 test('a final no is not asked again', async () => {
-  for (const error of ['invalid', 'version', 'name']) {
-    const page = open({ network: says({ ok: false, error }) });
+  for (const [error, v] of [['invalid'], ['name'], ['version'], ['version', UrinalEngine.VERSION + 1]]) {
+    const page = open({ network: says({ ok: false, error, v }) });
     assert.deepEqual(await page.board.submit(run(5)), { state: 'rejected', error });
     assert.deepEqual(page.queue(), []);
     await page.pass(600000);
     assert.equal(page.requests.length, 1);
   }
+});
+
+test('a page with newer rules than the script keeps its scores until the owner catches up', async () => {
+  const google = fakeGoogle();
+  const page = open({ network: says({ ok: false, error: 'version', v: UrinalEngine.VERSION - 1 }) });
+  assert.deepEqual(await page.board.submit(run(5)), { state: 'queued' });
+  page.network = script(google);
+  await page.pass(60000);
+  assert.deepEqual([page.queue(), google.get().all[0].score], [[], run(5).score]);
 });
 
 test('a refused name can be changed', async () => {
@@ -423,13 +432,16 @@ test('rubbish in storage is ignored', async () => {
 // ---------------------------------------------------------------- the owner
 
 test('the console tells the owner about a wrong address or an old script', async () => {
-  for (const url of ['', EXEC, ` ${EXEC} `, 'http://localhost:8001/macros/s/dev/exec',
+  for (const url of ['', EXEC, ` ${EXEC} `, `"${EXEC}"`, 'http://localhost:8001/macros/s/dev/exec',
     'https://script.google.com/a/macros/example.com/s/AKfycb_09-xyz/exec']) {
-    assert.deepEqual(open({ url }).warnings, []);
+    const { warnings, board } = open({ url });
+    assert.deepEqual([warnings, board.badUrl, board.online], [[], false, url !== '']);
   }
   const sheet = 'https://docs.google.com/spreadsheets/d/1a2b/edit';
   for (const url of [EXEC.replace('exec', 'dev'), EXEC.replace('/s/', '/u/1/s/'), sheet, 'todo']) {
-    assert.match(open({ url }).warnings.join(), /does not look like a web app URL/, url);
+    const { warnings, board } = open({ url });
+    assert.match(warnings.join(), /does not look like a web app URL/, url);
+    assert.equal(board.badUrl, true);
   }
 
   const page = open({ network: says({ ok: true, v: UrinalEngine.VERSION + 1, all: [], week: [], players: 0 }) });

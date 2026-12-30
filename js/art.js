@@ -2764,7 +2764,6 @@
   }
 
   UG.art = {
-    minColumn: 20,
     layout: layout,
     drawRoom: drawRoom,
     drawDoor: drawDoor,

@@ -235,6 +235,7 @@
     screen = next;
     stash();
     banner('');
+    ui.stage.classList.remove('shake');
     stage.show(Stage.EMPTY_ROOM, 'classic', { empty: true }); // six keys, door on the right
     ui.lcd.dataset.view = view;
     layout();
@@ -576,7 +577,7 @@
         stage.blink(result.best);
         banner(c === E.TIMEOUT ? 'TOO LATE' : 'WRONG!', false);
         var lesson = make('p');
-        lesson.append(make('span', 'spoken', 'It was '),
+        lesson.append(make('small', '', 'IT WAS '),
           make('span', 'inverse', result.best === scene.slots.length ? 'DOOR' : result.best + 1),
           ' ' + lines.ruleFor(result.reason, why === 'squeeze' && spots.tie ? 'tie' : why, spots.room));
         say(lines.wrong(result.reason), lesson, ['spoken', 'Press 2nd to go on.']);
@@ -737,15 +738,23 @@
     return list;
   }
 
+  function posted() {
+    try { return JSON.parse(load('posted')) || {}; } catch (e) { return {}; }
+  }
+
+  function notePosted(name, score) {
+    var all = posted();
+    all[name] = { score: score, at: Date.now() };
+    save('posted', JSON.stringify(all));
+  }
+
   /*
-   * The world board shows each player's best run, ever and this week. So a run
-   * is worth posting if it beats everything posted in the last seven days.
+   * The world board shows everybody's best run, ever and this week. So a run is
+   * worth posting if it beats all that went out under that name in seven days.
    */
-  function bestPosted() {
-    try {
-      var p = JSON.parse(load('posted'));
-      return Date.now() - p.at < WEEK_MS ? p.score : 0;
-    } catch (e) { return 0; }
+  function bestPosted(name) {
+    var p = posted()[name];
+    return p && Date.now() - p.at < WEEK_MS ? p.score : 0;
   }
 
   function results(run, seed, moves, venue) {
@@ -755,16 +764,22 @@
       name: board.name(), seed: seed, moves: moves, score: run.score,
       scenes: run.scenes, bestStreak: run.bestStreak, level: run.level
     };
-    var toBeat = board.online ? bestPosted() : 0;
-    var form = run.score > toBeat ? nameForm(record) : null;
+    // The box is there after a poor run too: phones get passed around.
+    var form = run.score ? nameForm(record) : null;
 
-    function keep() { if (run.score) board.addLocal(record); }
+    function isBest() { return form && !form.sent && (!board.online || run.score > bestPosted(record.name)); }
 
-    // Walking off without pressing POST still posts, once we know your name.
+    function keep() {
+      if (!form) return;
+      if (!form.sent) form.take();
+      board.addLocal(record);
+    }
+
+    // Walking off without pressing POST still posts a best, once there is a name.
     function leaveTo(next) {
       return function () {
         keep();
-        if (board.online && form && record.name && !form.sent) post(record);
+        if (board.online && isBest() && record.name) post(record);
         next();
       };
     }
@@ -773,8 +788,8 @@
       make('p', '', run.won ? 'THERE ARE NO MORE BATHROOMS' : 'DIGNITY: ' + (run.dignity || 'NONE') + ' LEFT'),
       make('p', 'big center', fmt(run.score)),
       make('p', 'center', title),
-      make('p', 'small center dim', run.scenes + ' SCENES  STREAK ' + run.bestStreak + '  ' + venue.name),
-      form ? form.node : make('p', 'center', run.score ? 'YOUR BEST THIS WEEK: ' + fmt(toBeat) : '')
+      make('p', 'small center dim', run.scenes + (run.scenes === 1 ? ' SCENE' : ' SCENES') + '  STREAK ' + run.bestStreak + '  ' + venue.name),
+      form ? form.node : ''
     ], [
       ['PLAY AGAIN', leaveTo(rush)],
       ['HIGH SCORES', leaveTo(scores)],
@@ -782,7 +797,7 @@
       ['MENU', leaveTo(menu)]
     ], leaveTo(menu));
 
-    if (form) {
+    if (isBest()) {
       // 2nd deals with the name first, then with the menu.
       list.mark(-1);
       form.onSent = function () { list.mark(0); };
@@ -792,15 +807,15 @@
     }
     screen.hide = function () {
       keep();
-      if (board.online && form && !form.sent) stash(seed, moves, true);
+      if (board.online && isBest()) stash(seed, moves, true);
     };
     audio.play('over');
   }
 
   function post(record) {
-    save('posted', JSON.stringify({ score: record.score, at: Date.now() }));
+    if (record.score > bestPosted(record.name)) notePosted(record.name, record.score);
     return board.submit(record).then(function (r) {
-      if (r.state === 'rejected') save('posted', '');
+      if (r.state === 'rejected') notePosted(record.name, 0);
       return r;
     });
   }
@@ -810,7 +825,7 @@
     var input = make('input');
     var button = make('button', '', board.online ? 'POST' : 'SAVE');
     var note = make('p', 'center');
-    var form = { node: node, sent: false, send: send, onSent: null };
+    var form = { node: node, sent: false, take: take, send: send, onSent: null };
     input.value = board.name();
     input.placeholder = 'NAME';
     input.maxLength = 10;
@@ -824,12 +839,16 @@
     node.append(input, button);
     node.addEventListener('submit', function (e) { e.preventDefault(); send(); });
 
+    // Whatever is in the box is your name from here on.
+    function take() {
+      record.name = board.cleanName(input.value);
+      if (record.name) board.setName(record.name);
+    }
+
     function send() {
-      var name = board.cleanName(input.value);
-      if (!name) { input.focus(); return; }
+      take();
+      if (!record.name) { input.focus(); return; }
       input.blur();
-      board.setName(name);
-      record.name = name;
       board.addLocal(record);
       form.sent = true;
       stash();
@@ -846,7 +865,8 @@
           note.textContent = 'NO SIGNAL. WILL POST LATER.';
         } else if (r.error === 'name') {
           note.textContent = 'PICK ANOTHER NAME';
-          record.name = '';
+          input.value = '';
+          board.setName('');
           form.sent = false;
           note.after(node);
         } else {
@@ -928,7 +948,7 @@
       list.textContent = '';
       if (!all || !all.length) {
         list.append(make('li', 'note', !all && !failed ? 'LOADING...' :
-          !all ? 'NO SIGNAL IN HERE.' : 'NOBODY YET. GO ON THEN.'));
+          !all ? (board.badUrl ? 'CHECK CONFIG.JS' : 'NO SIGNAL IN HERE.') : 'NOBODY YET. GO ON THEN.'));
         return;
       }
       all.forEach(function (r) {
@@ -988,7 +1008,7 @@
       stage.blink(E.analyze(c.slots, 'R').best);
       say(['spoken', describe({ slots: c.slots, door: 'R' })],
         ['inverse', c.rule ? 'RULE ' + (at + 1) + ': ' + lines.rules[c.rule] : c.title], c.text,
-        ['dim', (at + 1) + '/' + RULE_CARDS.length + '  TAP FOR NEXT']);
+        ['dim', (at + 1) + '/' + RULE_CARDS.length + (at + 1 < RULE_CARDS.length ? '  TAP FOR NEXT' : '  TAP TO CLOSE')]);
     }
 
     function turn(by) {
