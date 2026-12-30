@@ -1,0 +1,439 @@
+/*
+ * The page is a calculator. Everything on the LCD is measured in LCD pixels:
+ * --px is the CSS size of one of them (set in main.js, always a whole number
+ * of device pixels) and --hair is one device pixel. --type and --line are --px
+ * for text, less whatever the browser is going to enlarge it by.
+ */
+@font-face {
+  font-family: 'Departure Mono';
+  src: url('../assets/fonts/departure-mono.woff2') format('woff2');
+  font-display: block;
+}
+@font-face {
+  font-family: 'Tiny5';
+  src: url('../assets/fonts/tiny5.woff2') format('woff2');
+  font-display: block;
+}
+
+:root {
+  color-scheme: light only; /* a phone in dark mode must not turn the glass inside out */
+  --px: 2px;
+  --hair: 1px;
+  --type-zoom: 1;
+  --line-zoom: 1;
+  --type: calc(var(--px) / var(--type-zoom));
+  --line: calc(var(--px) / var(--line-zoom));
+  --hud-h: 26px;
+  --meter-h: 22px;
+  --say-h: 126px;
+  --paper: #c1cda5;
+  --ink: #1b2218;
+  --grey: #4c553f; /* a shade under the grey in the scene, so that small print stays readable */
+  --yellow: #f6c400;
+  --shell: #2b2f34;
+  --shell-lo: #1d2023;
+  --shell-hi: #3d4248;
+  --digit-h: clamp(50px, 11vh, 92px);
+  --fn-h: clamp(38px, 6vh, 52px);
+  --gap: 8px;
+}
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation; /* no zoom on a double tap, but pinching works */
+  background: var(--shell-lo);
+}
+
+body {
+  position: fixed;
+  inset: 0;
+  color: #e9e7dd;
+  font: 16px/1.3 'Departure Mono', ui-monospace, Menlo, Consolas, monospace;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Shows how large the browser really draws text. Also holds what gets copied. */
+.ruler {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  font-size: 100px;
+  line-height: 100px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.noscript { position: fixed; inset: 40% 24px auto; text-align: center; }
+
+/* ------------------------------------------------------------ the calculator */
+
+.calc {
+  forced-color-adjust: none; /* dark on light as it is, and the game is unplayable without its hearts and its meter */
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  margin: 0 auto;
+  padding:
+    calc(6px + env(safe-area-inset-top))
+    calc(8px + env(safe-area-inset-right))
+    calc(10px + env(safe-area-inset-bottom))
+    calc(8px + env(safe-area-inset-left));
+  /* The ends match the browser's own bars. */
+  background: linear-gradient(var(--shell-lo), var(--shell) 14%, var(--shell) 60%, var(--shell-lo));
+}
+
+.plate {
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 2px 10px 0;
+  color: #cfd0c8;
+  font-size: 11px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.plate h1 { font: inherit; }
+
+.bezel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 8px;
+  border-radius: 14px;
+  background: #0f1112;
+  box-shadow: inset 0 0 0 1px #000, 0 1px 0 rgba(255, 255, 255, .09);
+}
+
+/* ------------------------------------------------------------------- the LCD */
+
+.lcd {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: calc(var(--type) * 11);
+  line-height: calc(var(--line) * 14);
+}
+.lcd small, .lcd .small {
+  font-family: 'Tiny5', 'Departure Mono', monospace;
+  font-size: calc(var(--type) * 8);
+  line-height: calc(var(--line) * 9);
+  letter-spacing: 0;
+}
+/* The gaps between LCD pixels, and the shadow the bezel throws on the glass. */
+.lcd::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  background-image:
+    repeating-linear-gradient(to right, rgba(193, 205, 165, .22) 0 var(--hair), transparent var(--hair) var(--px)),
+    repeating-linear-gradient(rgba(193, 205, 165, .22) 0 var(--hair), transparent var(--hair) var(--px));
+  box-shadow: inset 0 3px 7px rgba(10, 16, 6, .38), inset 3px 0 7px rgba(10, 16, 6, .16);
+}
+
+.lcd > * { flex: none; }
+.lcd > .stage { flex: 1 1 0; min-height: 0; }
+
+/* Which parts are on the glass, by view. */
+.hud, .bladder, .say, .panel, .stage { display: none; }
+.lcd[data-view='rush'] .hud, .lcd[data-view='rush'] .bladder,
+.lcd[data-view='classic'] .hud { display: flex; }
+.lcd[data-view='rush'] .stage, .lcd[data-view='rush'] .say,
+.lcd[data-view='classic'] .stage, .lcd[data-view='classic'] .say,
+.lcd[data-view='rules'] .stage, .lcd[data-view='rules'] .say,
+.lcd[data-view='menu'] .stage, .lcd[data-view='menu'] .panel,
+.lcd[data-view='page'] .panel { display: block; }
+.lcd[data-view='page'] .panel { flex: 1 1 0; min-height: 0; }
+
+.hud {
+  justify-content: space-between;
+  align-items: center;
+  height: var(--hud-h);
+  padding: 0 calc(var(--px) * 3);
+  border-bottom: var(--px) solid var(--ink);
+  white-space: nowrap;
+}
+.hud b { font-weight: 400; }
+.streak { min-width: calc(var(--px) * 14); text-align: center; }
+.streak.hot { background: var(--ink); color: var(--yellow); padding: 0 calc(var(--px) * 2); line-height: calc(var(--line) * 11); }
+.dignity { display: flex; align-items: center; gap: calc(var(--px) * 1); }
+.dignity small { margin-right: calc(var(--px) * 1); }
+.dignity svg { width: calc(var(--px) * 7); height: calc(var(--px) * 6); fill: var(--ink); }
+.dignity svg.won { animation: pulse .5s steps(2) 3; }
+
+.stage { position: relative; overflow: hidden; }
+.stage canvas {
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+.lcd[data-view='rush'] .stage, .lcd[data-view='classic'] .stage { touch-action: none; cursor: pointer; }
+
+/* CORRECT! / WRONG!, sliding in from the top the way it always did. */
+.banner {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  text-align: center;
+  font-size: calc(var(--type) * 22);
+  line-height: calc(var(--line) * 24);
+  background: var(--ink);
+  color: var(--paper);
+  transform: translateY(-101%);
+  visibility: hidden;
+}
+.banner.on { visibility: visible; transform: none; animation: drop .16s steps(6); }
+.banner.good { color: var(--yellow); }
+@keyframes drop { from { transform: translateY(-100%); } }
+@keyframes pulse { 50% { opacity: 0; } }
+@keyframes shake {
+  25% { transform: translateX(calc(var(--px) * -2)); }
+  75% { transform: translateX(calc(var(--px) * 2)); }
+}
+.stage.shake canvas { animation: shake .12s steps(2) 3; }
+
+.bladder {
+  align-items: center;
+  gap: calc(var(--px) * 3);
+  height: var(--meter-h);
+  padding: 0 calc(var(--px) * 3);
+  border-top: var(--px) solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+.tank {
+  flex: 1;
+  height: calc(var(--px) * 7);
+  border: var(--px) solid var(--paper);
+  overflow: hidden;
+}
+.tank i { display: block; height: 100%; background: var(--yellow); transform: scaleX(0); transform-origin: 0 50%; }
+.bladder.urgent small { animation: pulse .4s steps(2) infinite; }
+/* Between scenes the meter makes way for "tap to go on". */
+.bladder b { display: none; flex: 1; font-weight: 400; line-height: calc(var(--line) * 11); text-align: center; }
+.bladder.asking b { display: block; }
+.bladder.asking small, .bladder.asking .tank { display: none; }
+
+.say {
+  height: var(--say-h);
+  /* 22 letters on the narrowest glass, plus the ends of a highlight: Firefox wants room for both on every line. */
+  padding: calc(var(--px) * 3) calc(var(--px) * 1) 0 calc(var(--px) * 4);
+  overflow: hidden;
+}
+.say p + p { margin-top: calc(var(--px) * 1); }
+.lcd[data-view='rules'] .say { height: calc(var(--say-h) + var(--px) * 30); } /* no score or meter here */
+.say .dim { color: var(--grey); }
+.spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.inverse { background: var(--ink); color: var(--paper); padding: 0 calc(var(--px) * 2); }
+.go { animation: pulse 1.1s steps(2) infinite; }
+
+/* Menus, the way the calculator did them. */
+.panel { padding: calc(var(--px) * 3) calc(var(--px) * 4); overflow: hidden; }
+.menu { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
+.menu button {
+  display: flex;
+  align-items: center;
+  flex: 0 1 max(calc(var(--px) * 16), min(44px, 6.2vh)); /* a thumb, or less where there is no room */
+  min-height: calc(var(--px) * 14);
+  width: 100%;
+  text-align: left;
+}
+.lcd.wide .menu {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(var(--rows), auto);
+  grid-template-columns: minmax(0, 1.3fr) minmax(max-content, 1fr);
+  column-gap: calc(var(--px) * 8);
+}
+.lcd.wide .menu button { min-height: max(calc(var(--px) * 16), 38px); }
+.menu button::before { content: attr(data-n) ':'; margin-right: calc(var(--px) * 2); }
+.menu button b { font-weight: 400; white-space: nowrap; }
+.menu button.at::before { background: var(--ink); color: var(--paper); }
+/* One line high, so a tag that does not fit next to its label wraps out of sight. */
+.menu button small { flex: 1 1 0; height: calc(var(--px) * 8); overflow: hidden; text-align: right; color: var(--grey); }
+.menu button small::before { content: ''; display: inline-block; width: calc(var(--px) * 4); }
+/* A dark line inside the yellow one: on the glass, yellow alone is hard to see. */
+:focus-visible { outline: var(--px) solid var(--yellow); outline-offset: calc(var(--px) * -1); }
+.lcd :focus-visible { box-shadow: inset 0 0 0 calc(var(--px) * 2) var(--ink); }
+.digits button:not(.door):focus-visible, .second:focus-visible { outline-color: var(--ink); outline-offset: calc(var(--px) * -3); }
+
+.page { display: flex; flex-direction: column; height: 100%; }
+.big { font-size: calc(var(--type) * 33); line-height: calc(var(--line) * 34); }
+.center { text-align: center; white-space: pre-wrap; }
+.rule-list { list-style: none; padding: 0; margin: calc(var(--px) * 4) 0; }
+.rule-list li { display: flex; gap: calc(var(--px) * 4); margin-bottom: calc(var(--px) * 3); }
+.spacer { flex: 1 1 0; }
+
+.name-form { display: flex; align-items: stretch; gap: calc(var(--px) * 3); margin: calc(var(--px) * 4) 0; }
+.name-form input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: max(44px, calc(var(--px) * 18));
+  padding: 0 calc(var(--px) * 3);
+  border: var(--px) solid var(--ink);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: max(16px, calc(var(--type) * 11)); /* under 16px iOS zooms the page */
+  text-transform: uppercase;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.name-form input::placeholder { color: var(--grey); opacity: 1; }
+.name-form button { padding: 0 calc(var(--px) * 6); background: var(--ink); color: var(--yellow); }
+
+.tabs { display: flex; flex: none; border-bottom: var(--px) solid var(--ink); }
+.tabs button { flex: 1; min-height: max(calc(var(--px) * 15), min(44px, 6.2vh)); }
+.tabs button[aria-selected='true'] { background: var(--ink); color: var(--paper); }
+.scores {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
+  scroll-snap-type: y mandatory; /* rows, not halves of them */
+  scroll-padding: calc(var(--px) * 2);
+  list-style: none;
+  padding: calc(var(--px) * 2) 0;
+  scrollbar-width: none;
+}
+.scores::-webkit-scrollbar { display: none; }
+.scores li { scroll-snap-align: start; display: flex; gap: calc(var(--px) * 4); padding: 0 calc(var(--px) * 2); }
+.scores .rank { width: calc(var(--px) * 20); text-align: right; color: var(--grey); }
+.scores .who { flex: 1; overflow: hidden; white-space: nowrap; }
+.scores .me { background: var(--ink); color: var(--paper); }
+.scores .me .rank { color: var(--yellow); }
+.scores .note { display: block; text-align: center; padding-top: calc(var(--px) * 10); }
+
+/* ------------------------------------------------------------------ the keys */
+
+.keys { flex: none; }
+.digits { position: relative; height: var(--digit-h); margin-bottom: 6px; }
+.digits button {
+  position: absolute;
+  top: 0;
+  bottom: 4px;
+  padding: 0 2px;
+  touch-action: none;
+}
+.digits button span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  border-radius: 9px;
+  background: linear-gradient(#f0eee4, #d6d3c5);
+  color: #1d2023;
+  font-size: 22px;
+  box-shadow: 0 4px 0 #908c7d, 0 5px 7px rgba(0, 0, 0, .5), inset 0 1px 0 #fff;
+}
+.digits button.door span { background: linear-gradient(#59616a, #41474e); color: #f4f2ea; box-shadow: 0 4px 0 #272b2f, 0 5px 7px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .2); }
+.digits button svg { width: 60%; max-width: 26px; height: auto; fill: currentColor; }
+.digits button.down span { transform: translateY(3px); box-shadow: 0 1px 0 #908c7d, 0 1px 2px rgba(0, 0, 0, .5); }
+.digits button[aria-disabled='true'] span { opacity: .45; }
+
+.functions { display: flex; gap: var(--gap); }
+.fn { flex: 1; display: flex; flex-direction: column; }
+.fn.wide { flex: 1.6; }
+.fn i { font: 11px/14px 'Departure Mono', monospace; text-align: center; color: var(--yellow); }
+.fn button {
+  height: var(--fn-h);
+  border-radius: 9px;
+  background: linear-gradient(#34383d, #202327);
+  color: #f1efe6;
+  font-size: 14px;
+  box-shadow: 0 3px 0 #0c0d0e, 0 4px 6px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+.fn button.second { background: linear-gradient(#ffd83d, #eab700); color: #1d2023; font-size: 18px; box-shadow: 0 3px 0 #8d6e00, 0 4px 6px rgba(0, 0, 0, .5), inset 0 1px 0 #fff2b0; }
+.fn button.down { transform: translateY(2px); box-shadow: 0 1px 0 #0c0d0e; }
+
+/* ------------------------------------------------------------- bigger screens */
+
+@media (min-width: 620px) and (min-height: 601px) {
+  html, body { background-color: #8fa9a6; }
+  body {
+    background-image:
+      linear-gradient(rgba(255, 255, 255, .28) 3px, transparent 3px),
+      linear-gradient(90deg, rgba(255, 255, 255, .28) 3px, transparent 3px);
+    background-size: 92px 92px;
+  }
+  .calc {
+    width: min(780px, 94vw);
+    height: min(980px, calc(100vh - 32px));
+    height: min(980px, calc(100dvh - 32px));
+    margin-top: max(16px, calc((100vh - 980px) / 2));
+    padding: 16px 22px 24px;
+    border-radius: 28px 28px 54px 54px;
+    background:
+      radial-gradient(120% 60% at 50% 0, rgba(255, 255, 255, .07), transparent 60%),
+      linear-gradient(var(--shell), var(--shell-lo));
+    box-shadow: 0 0 0 1px #000, inset 0 2px 0 var(--shell-hi), 0 24px 60px rgba(0, 0, 0, .45);
+  }
+  .plate { font-size: 14px; }
+  .bezel { padding: 14px; }
+  .keys { padding: 0 14px; }
+  .digits button span { font-size: 33px; }
+  .digits button svg { max-width: 33px; }
+  .fn i { font-size: 14px; }
+  .fn button, .fn button.second { font-size: 22px; }
+}
+
+/* A phone on its side or a small laptop: all glass, with the function keys down
+   one edge. An upright phone with its keyboard open is wide too, but never this
+   wide. */
+@media (min-aspect-ratio: 3/2) and (max-height: 600px) {
+  .calc { flex-direction: row; align-items: stretch; }
+  .plate, .digits { display: none; }
+  .bezel { flex: 1 1 0; min-width: 0; }
+  .keys { width: 84px; display: flex; }
+  .functions { flex: 1; flex-direction: column; gap: 4px; }
+  .fn, .fn.wide { flex: 1; }
+  .fn button { flex: 1; height: auto; }
+}
+
+/* Half a screen, or the small one on the outside of a folding phone. */
+@media (max-aspect-ratio: 3/2) and (max-height: 420px) {
+  .calc:not(.typing) .plate, .calc:not(.typing) .digits { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner.on, .stage.shake canvas, .go, .bladder.urgent small, .dignity svg.won { animation: none; }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "the-urinal-game",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The graphing calculator classic, remade for the web with a leaderboard.",
+  "scripts": {
+    "start": "node tools/dev-server.mjs",
+    "test": "node --test",
+    "build": "node tools/build-backend.mjs"
+  }
+}
