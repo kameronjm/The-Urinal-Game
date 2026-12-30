@@ -28,7 +28,7 @@
   --say-h: 126px;
   --paper: #c1cda5;
   --ink: #1b2218;
-  --grey: #59634a;
+  --grey: #4c553f; /* a shade under the grey in the scene, so that small print stays readable */
   --yellow: #f6c400;
   --shell: #2b2f34;
   --shell-lo: #1d2023;
@@ -314,7 +314,7 @@ button {
   -webkit-user-select: text;
   user-select: text;
 }
-.name-form input::placeholder { color: var(--grey); opacity: .7; }
+.name-form input::placeholder { color: var(--grey); opacity: 1; }
 .name-form button { padding: 0 calc(var(--px) * 6); background: var(--ink); color: var(--yellow); }
 
 .tabs { display: flex; flex: none; border-bottom: var(--px) solid var(--ink); }
