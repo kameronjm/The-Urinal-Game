@@ -167,10 +167,10 @@
     lcd.present(dt);
   };
 
-  // Which choice is under a point on the page? A bit of slack above and below.
+  // Which choice is under a point on the page? A bit of slack all around.
   Stage.prototype.choiceAt = function (x, y) {
     var r = this.canvas.getBoundingClientRect();
-    if (y < r.top - 24 || y > r.bottom + 24) return NONE;
+    if (x < r.left - 24 || x > r.right + 24 || y < r.top - 24 || y > r.bottom + 24) return NONE;
     var px = (x - r.left) / this.lcd.pixel;
     var L = this.L;
     var n = this.scene.slots.length;

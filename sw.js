@@ -17,7 +17,8 @@ const FILES = [
 const HOME = new URL('./', self.location).pathname;
 
 // True when the page being opened came from the saved copy. Its scripts then do
-// too, at once: no second wait, and never half an old version and half a new one.
+// too, at once: no second wait. Half a new version and half an old one takes a
+// line that goes dead right after an update, and the next visit mends it.
 let usingSaved = false;
 
 self.addEventListener('install', (event) => {
@@ -47,7 +48,7 @@ async function saveAll() {
 async function answer(event, opening) {
   const key = opening ? './' : event.request;
   const network = download(event, key);
-  const giveUp = opening ? wait(PATIENCE_MS) : usingSaved ? wait(0) : new Promise(() => {});
+  const giveUp = wait(!opening && usingSaved ? 0 : PATIENCE_MS);
   const fresh = await Promise.race([network.catch(() => null), giveUp]);
   if (opening) usingSaved = !fresh;
   return fresh || (await caches.match(key, { ignoreSearch: true })) || network;

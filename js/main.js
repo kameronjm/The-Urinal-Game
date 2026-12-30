@@ -25,6 +25,8 @@
   var RIGHT_MS = 1300;      // how long CORRECT! stays up; a tap skips it
   var SETTLE_MS = 450;      // ignore taps this long after a mistake
   var GHOST_MS = 300;       // and this long after a menu appears
+  var EARLY_MS = 400;       // and after a question: nobody has read it yet
+  var HASTE_MS = 700;       // and longer where a hasty tap costs the run or your name
   var RESTING_MS = 600;     // a finger that has not moved for this long is only holding the phone
   var STALL_MS = 1000;      // no frame for this long means the phone had other business
   var DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,7 +37,7 @@
   var ui = {
     bezel: $('bezel'), lcd: $('lcd'), score: $('score'), streak: $('streak'), dignity: $('dignity'),
     stage: $('stage'), banner: $('banner'), bladder: $('bladder'), level: $('level'),
-    notice: $('notice'), say: $('say'), panel: $('panel'), keys: $('keys'), digits: $('digits')
+    notice: $('notice'), say: $('say'), panel: $('panel'), aloud: $('aloud'), keys: $('keys'), digits: $('digits')
   };
 
   var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -226,7 +228,9 @@
   /*
    * A screen is an object with any of these:
    *   key(k)      a calculator key: '1'..'7', DOOR, LEFT, RIGHT, ENTER, CLEAR
-   *   pick(c)     a column of the scene was chosen (n means the door)
+   *   type()      a letter on a real keyboard; true if it is not to be a key as well
+   *   pick(c, at) a column of the scene was chosen (n means the door) by a finger
+   *               that got there at that time
    *   tap()       any other tap on the glass
    *   frame(now)  every animation frame
    *   hide()      the page went to the background
@@ -234,6 +238,7 @@
   function go(view, next) {
     screen = next;
     stash();
+    ui.aloud.textContent = '';
     banner('');
     ui.stage.classList.remove('shake');
     stage.show(Stage.EMPTY_ROOM, 'classic', { empty: true }); // six keys, door on the right
@@ -244,13 +249,19 @@
   /*
    * A numbered list, driven by tap, digit keys or arrows and 2nd. It ignores
    * the first moment after it appears: that tap was meant for the last screen.
+   * So was the next one, if it follows right away.
    */
-  function numbered(items, back) {
+  function numbered(items, back, wait) {
     var box = make('div', 'menu');
     var at = 0;
-    var since = performance.now();
+    var ready = 0;
     box.style.setProperty('--rows', Math.ceil(items.length / 2));
-    function settled() { return performance.now() - since > GHOST_MS; }
+    function hold(ms) { ready = Math.max(ready, performance.now() + ms); }
+    function settled() {
+      if (performance.now() > ready) return true;
+      hold(GHOST_MS);
+      return false;
+    }
     function act(i) {
       if (settled()) items[i][1]();
     }
@@ -261,17 +272,23 @@
       b.append(make('b', '', item[0]));
       if (item[2]) b.append(make('small', '', item[2]));
       b.addEventListener('click', function () { audio.play('key'); act(i); });
+      b.addEventListener('focus', function () { if (at !== i) mark(i); });
       box.append(b);
       return b;
     });
     function mark(i) { // -1 marks nothing
       at = i;
       buttons.forEach(function (b, j) { b.classList.toggle('at', j === at); });
+      if (i >= 0 && box.contains(document.activeElement)) buttons[i].focus(); // the cursor and the focus are one
     }
     mark(0);
+    hold(wait || GHOST_MS);
     return {
       box: box,
       mark: mark,
+      marked: function () { return at >= 0; },
+      hold: hold,
+      settled: settled,
       count: items.length,
       rename: function (i, text) { buttons[i].querySelector('b').textContent = text; },
       key: function (k) {
@@ -327,6 +344,7 @@
     var i = 0;
     var right = 0;
     var state = '';
+    var askedAt = 0;
     var readyAt = 0;
     var scene;
 
@@ -339,9 +357,11 @@
       ui.streak.textContent = 'SCENE ' + (i + 1) + '/' + E.CLASSIC.length;
       say(['spoken', describe(scene)], lines.classic[i].open);
       state = 'ask';
+      askedAt = performance.now();
     }
 
     function choose(c) {
+      if (performance.now() - askedAt < EARLY_MS) return;
       var verdict = E.judge(scene, c);
       if (verdict.reason === 'taken' || verdict.reason === 'left') {
         // The original never counted these. It just told you off.
@@ -360,7 +380,7 @@
       if (verdict.ok) audio.play(c === scene.slots.length ? 'door' : 'flush');
       buzz(verdict.ok ? 15 : [60, 40, 60]);
       banner(verdict.ok ? 'CORRECT!' : 'WRONG!', verdict.ok);
-      say(lines.classic[i][verdict.ok ? 'right' : 'wrong'], ['go', 'TAP TO GO ON']);
+      say(['spoken', verdict.ok ? 'Correct.' : 'Wrong.'], lines.classic[i][verdict.ok ? 'right' : 'wrong'], ['go', 'TAP TO GO ON']);
       state = 'wait';
       readyAt = performance.now() + SETTLE_MS;
     }
@@ -393,7 +413,7 @@
         else if (state === 'wait') next();
         else playKey(k, scene, choose);
       },
-      pick: function (c) { if (state === 'wait') next(); else choose(c); },
+      pick: function (c, at) { if (state === 'wait') next(); else if (at > askedAt) choose(c); },
       tap: function () { if (state === 'wait') next(); }
     });
     ui.dignity.textContent = '';
@@ -548,7 +568,7 @@
     function choose(c) {
       var now = performance.now();
       var ms = Math.round(now - since);
-      if (state !== 'ask' || ms < E.MIN_MS) return;
+      if (state !== 'ask' || ms < EARLY_MS) return;
       if (c !== E.TIMEOUT && now - resumedAt < GHOST_MS) return; // a double tap on RESUME
       if (ms > scene.limit) c = E.TIMEOUT;
       if (c === E.TIMEOUT || interrupted) ms = scene.limit;
@@ -629,7 +649,7 @@
             if (run.score) results(run, seed, moves, venue);
             else menu();
           }]
-        ], resume);
+        ], resume, byPhone && HASTE_MS); // that 2 was meant for a urinal
         guardBack(false);
         stage.covered = true; // the clock may be stopped: no peeking
         labelKeys(2);
@@ -657,9 +677,10 @@
         else if (state === 'ask') playKey(k, scene, choose);
         else next();
       },
-      pick: function (c) {
+      pick: function (c, at) {
         if (paused) return;
-        if (state === 'ask') choose(c); else next();
+        if (state !== 'ask') next();
+        else if (at > since) choose(c); // not a finger that was there before the question
       },
       tap: function () { if (!paused) next(); },
       hide: hide,
@@ -725,15 +746,16 @@
   // ------------------------------------------------------------ text screens
 
   // A full page of text with a numbered menu at the bottom.
-  function page(nodes, items, back) {
+  function page(nodes, items, back, wait) {
     var box = make('div', 'page');
     nodes.forEach(function (n) { box.append(n); });
     box.append(make('div', 'spacer'));
-    var list = numbered(items, back || menu);
+    var list = numbered(items, back || menu, wait);
     box.append(list.box);
     ui.panel.textContent = '';
     ui.panel.append(box);
     go('page', { key: list.key });
+    ui.aloud.textContent = nodes.map(function (n) { return n.tagName === 'FORM' ? '' : n.textContent; }).join('. ');
     labelKeys(list.count, 'Back');
     return list;
   }
@@ -795,14 +817,21 @@
       ['HIGH SCORES', leaveTo(scores)],
       ['SHARE', function () { share('I scored ' + fmt(run.score) + ' in The Urinal Game. Rank: ' + title + '.'); }],
       ['MENU', leaveTo(menu)]
-    ], leaveTo(menu));
+    ], leaveTo(menu), HASTE_MS);
 
-    if (isBest()) {
+    if (form) {
       // 2nd deals with the name first, then with the menu.
-      list.mark(-1);
-      form.onSent = function () { list.mark(0); };
+      form.turned = function () { list.mark(isBest() ? -1 : 0); list.hold(GHOST_MS); };
+      form.turned();
       screen.key = function (k) {
-        if (k === 'ENTER' && !form.sent) form.send(); else list.key(k);
+        if (k !== 'ENTER' || form.sent || list.marked()) list.key(k);
+        else if (list.settled()) form.send();
+      };
+      // At a computer people just start typing. The letter lands in the box.
+      screen.type = function () {
+        if (form.sent) return false;
+        if (list.settled()) { form.field.focus(); form.field.select(); }
+        return true;
       };
     }
     screen.hide = function () {
@@ -825,7 +854,7 @@
     var input = make('input');
     var button = make('button', '', board.online ? 'POST' : 'SAVE');
     var note = make('p', 'center');
-    var form = { node: node, sent: false, take: take, send: send, onSent: null };
+    var form = { node: node, field: input, sent: false, take: take, send: send, turned: null }; // sent, or back again
     input.value = board.name();
     input.placeholder = 'NAME';
     input.maxLength = 10;
@@ -847,20 +876,25 @@
 
     function send() {
       take();
-      if (!record.name) { input.focus(); return; }
+      if (!record.name) {
+        if (input.value) input.placeholder = 'A-Z OR 0-9'; // nothing in there that the screen can show
+        input.value = '';
+        input.focus();
+        return;
+      }
       input.blur();
       board.addLocal(record);
       form.sent = true;
       stash();
       audio.play('key');
       node.replaceWith(note);
-      if (form.onSent) form.onSent();
+      form.turned();
       if (!board.online) { note.textContent = 'SAVED ON THIS DEVICE'; return; }
       note.textContent = 'POSTING...';
       post(record).then(function (r) {
         if (r.state === 'ok') {
           note.textContent = 'YOU ARE #' + fmt(r.rank) + ' OF ' + fmt(r.players);
-          audio.play('heal');
+          if (note.offsetParent) audio.play('heal'); // still to be seen, so not into the next game
         } else if (r.state === 'queued') {
           note.textContent = 'NO SIGNAL. WILL POST LATER.';
         } else if (r.error === 'name') {
@@ -869,6 +903,7 @@
           board.setName('');
           form.sent = false;
           note.after(node);
+          form.turned();
         } else {
           note.textContent = 'NOT POSTED. RELOAD THE PAGE.';
         }
@@ -939,6 +974,7 @@
     function pick(i) {
       at = (i + tabs.length) % tabs.length;
       buttons.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === at)); });
+      if (bar.contains(document.activeElement)) buttons[at].focus();
       list.scrollTop = 0;
       draw();
     }
@@ -999,6 +1035,7 @@
 
   function rules() {
     var at = 0;
+    var openedAt = performance.now();
     save('rules', '1');
 
     function draw() {
@@ -1012,6 +1049,7 @@
     }
 
     function turn(by) {
+      if (performance.now() - openedAt < GHOST_MS) return;
       at += by;
       if (at < 0 || at >= RULE_CARDS.length) { menu(3); return; }
       audio.play('move');
@@ -1059,7 +1097,11 @@
         ui.keys.querySelectorAll('.down').forEach(function (k) { k.classList.remove('down'); });
       }, true);
     });
-    ui.keys.addEventListener('mousedown', function (e) { e.preventDefault(); }); // leave the focus where it is
+    // Clicking leaves the focus where it is, or the next Enter would click there again.
+    ui.keys.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    ui.panel.addEventListener('mousedown', function (e) {
+      if (e.target.closest('button') && document.activeElement.tagName !== 'INPUT') e.preventDefault();
+    });
     ui.keys.addEventListener('click', function (e) {
       var key = e.target.closest('[data-key]');
       if (!key) return;
@@ -1073,10 +1115,17 @@
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       var typing = e.target.tagName === 'INPUT';
       if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
-      var k = MAP[e.key] || (/^[1-7]$/.test(e.key) ? e.key : '');
+      if (/^([a-z]|Backspace)$/i.test(e.key) && screen.type && screen.type()) return;
+      // A French keyboard only gives digits with Shift. The keys are the same ones.
+      var digit = /^[0-7]$/.test(e.key) ? e.key : /^Digit[0-7]$/.test(e.code) ? e.code.slice(5) : '';
+      var k = MAP[e.key] || MAP[digit] || digit;
       if (!k) return;
-      if (k === 'ENTER' && e.target.closest && e.target.closest('button')) return; // the browser clicks it
+      if (k === 'ENTER' && e.target.closest && e.target.closest('button')) { // the browser clicks it
+        if (e.repeat) e.preventDefault();
+        return;
+      }
       e.preventDefault();
+      if ((k === 'LEFT' || k === 'RIGHT') && ui.keys.contains(e.target)) e.target.blur(); // Enter goes with the cursor now
       if (e.repeat && k !== 'LEFT' && k !== 'RIGHT') return;
       audio.unlock();
       press(k);
@@ -1135,7 +1184,7 @@
       fingers = []; // whatever else is on the glass has missed its turn
       var choice = stage.choiceAt(e.clientX, e.clientY);
       if (e.pointerType !== 'mouse') stage.hover(Stage.NONE);
-      if (screen.pick && choice !== Stage.NONE) screen.pick(choice);
+      if (screen.pick && choice !== Stage.NONE) screen.pick(choice, finger.at);
     });
     ui.stage.addEventListener('pointercancel', function (e) {
       drop(find(e));
@@ -1181,6 +1230,7 @@
 
     function release() {
       typing = 0;
+      calc.classList.remove('typing');
       calc.removeAttribute('style');
       document.body.scrollTop = 0; // phones slide the page up to show the field
       window.scrollTo(0, 0);
@@ -1190,6 +1240,7 @@
     document.addEventListener('focusin', function (e) {
       if (hasKeyboard || e.target.tagName !== 'INPUT') return;
       typing = window.innerWidth;
+      calc.classList.add('typing');
       calc.style.setProperty('--digit-h', ui.digits.offsetHeight + 'px');
       calc.style.setProperty('--fn-h', ui.keys.querySelector('.fn button').offsetHeight + 'px');
       calc.style.height = calc.offsetHeight + 'px';
@@ -1232,12 +1283,22 @@
     window.addEventListener('pagehide', leave);
 
     var last = performance.now();
+    function wakeUp(now) {
+      var lost = now - last;
+      if (lost <= STALL_MS) return;
+      last = now;
+      if (screen.hide) screen.hide(lost);
+    }
+    // After a stall a tap can get in before the next picture does.
+    ['pointerdown', 'pointerup', 'keydown', 'click'].forEach(function (type) {
+      window.addEventListener(type, function () { wakeUp(performance.now()); }, true);
+    });
     requestAnimationFrame(function loop(now) {
       requestAnimationFrame(loop);
       var dt = now - last;
       if (dt < 10) return; // 120 Hz screens do not need 120 redraws
+      wakeUp(now);
       last = now;
-      if (dt > STALL_MS && screen.hide) screen.hide(dt);
       if (screen.frame) screen.frame(now);
       if (ui.stage.clientHeight) stage.draw(now, dt);
     });

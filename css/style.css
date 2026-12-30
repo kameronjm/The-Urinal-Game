@@ -91,6 +91,7 @@ button {
 /* ------------------------------------------------------------ the calculator */
 
 .calc {
+  forced-color-adjust: none; /* dark on light as it is, and the game is unplayable without its hearts and its meter */
   display: flex;
   flex-direction: column;
   gap: var(--gap);
@@ -238,7 +239,6 @@ button {
 .tank {
   flex: 1;
   height: calc(var(--px) * 7);
-  background: var(--paper);
   border: var(--px) solid var(--paper);
   overflow: hidden;
 }
@@ -287,7 +287,10 @@ button {
 /* One line high, so a tag that does not fit next to its label wraps out of sight. */
 .menu button small { flex: 1 1 0; height: calc(var(--px) * 8); overflow: hidden; text-align: right; color: var(--grey); }
 .menu button small::before { content: ''; display: inline-block; width: calc(var(--px) * 4); }
-.lcd :focus-visible, .keys :focus-visible { outline: calc(var(--px) * 1) solid var(--yellow); outline-offset: calc(var(--px) * -1); }
+/* A dark line inside the yellow one: on the glass, yellow alone is hard to see. */
+:focus-visible { outline: var(--px) solid var(--yellow); outline-offset: calc(var(--px) * -1); }
+.lcd :focus-visible { box-shadow: inset 0 0 0 calc(var(--px) * 2) var(--ink); }
+.digits button:not(.door):focus-visible, .second:focus-visible { outline-color: var(--ink); outline-offset: calc(var(--px) * -3); }
 
 .page { display: flex; flex-direction: column; height: 100%; }
 .big { font-size: calc(var(--type) * 33); line-height: calc(var(--line) * 34); }
@@ -384,7 +387,7 @@ button {
 
 /* ------------------------------------------------------------- bigger screens */
 
-@media (min-width: 620px) and (min-height: 501px) {
+@media (min-width: 620px) and (min-height: 601px) {
   html, body { background-color: #8fa9a6; }
   body {
     background-image:
@@ -413,9 +416,10 @@ button {
   .fn button, .fn button.second { font-size: 22px; }
 }
 
-/* A phone on its side: all glass, with the function keys down one edge. An
-   upright phone with its keyboard open is wide too, but never this wide. */
-@media (min-aspect-ratio: 3/2) and (max-height: 500px) {
+/* A phone on its side or a small laptop: all glass, with the function keys down
+   one edge. An upright phone with its keyboard open is wide too, but never this
+   wide. */
+@media (min-aspect-ratio: 3/2) and (max-height: 600px) {
   .calc { flex-direction: row; align-items: stretch; }
   .plate, .digits { display: none; }
   .bezel { flex: 1 1 0; min-width: 0; }
@@ -423,6 +427,11 @@ button {
   .functions { flex: 1; flex-direction: column; gap: 4px; }
   .fn, .fn.wide { flex: 1; }
   .fn button { flex: 1; height: auto; }
+}
+
+/* Half a screen, or the small one on the outside of a folding phone. */
+@media (max-aspect-ratio: 3/2) and (max-height: 420px) {
+  .calc:not(.typing) .plate, .calc:not(.typing) .digits { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
