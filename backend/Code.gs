@@ -652,8 +652,12 @@ function sheet_() {
   if (!book) {
     throw new Error('This script does not belong to a Sheet. Start again from a Google Sheet, under Extensions > Apps Script.');
   }
-  const sheet = book.getSheetByName(TAB) || book.insertSheet(TAB, 0);
+  // The owner may have renamed the tab. Its ID stays the same.
+  const properties = PropertiesService.getScriptProperties();
+  const renamed = (tab) => String(tab.getSheetId()) === properties.getProperty('TAB_ID');
+  const sheet = book.getSheetByName(TAB) || book.getSheets().find(renamed) || book.insertSheet(TAB, 0);
   if (sheet.getLastRow()) return sheet;
+  properties.setProperty('TAB_ID', String(sheet.getSheetId()));
   const height = sheet.getMaxRows();
   sheet.getRange(1, 1, height, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   // A run is a long line of text. Clipped, it does not spill over Hide.

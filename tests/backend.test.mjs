@@ -187,7 +187,7 @@ test('nonsense gets an answer, never an error page', () => {
     assert.deepEqual(JSON.parse(text), { ok: false, error: 'invalid' });
   }
   assert.equal(JSON.parse(google.call('doGet').text).ok, true);
-  assert.equal(google.properties.size, 0);
+  assert.equal(google.properties.has('LAST_ERROR'), false);
 });
 
 test('a run that earned nothing is not recorded', () => {
@@ -315,29 +315,32 @@ const EDITS = {
     (sheet) => { sheet.type(5, NAME, 'gran'); sheet.type(5, SCORE, '5'); }, 'ANN,BOB,CAT,GRAN', 'ANN,BOB,CAT'],
   'writes notes underneath': [(sheet) => sheet.type(9, NAME, 'remember to buy soap'), 'ANN,BOB,CAT'],
   'writes notes to the side': [(sheet) => sheet.type(2, 12, 'suspicious'), 'ANN,BOB,CAT'],
-  'leaves a filter on': [(sheet) => { sheet.filter = true; }, 'ANN,BOB,CAT']
+  'leaves a filter on': [(sheet) => { sheet.filter = true; }, 'ANN,BOB,CAT'],
+  'renames the tab': [(sheet) => { sheet.name = 'Leaderboard'; }, 'ANN,BOB,CAT'],
+  'renames the tab in capitals': [(sheet) => { sheet.name = 'SCORES'; }, 'ANN,BOB,CAT']
 };
 
 for (const [what, [edit, all, week = all]] of Object.entries(EDITS)) {
   test(`nothing breaks when the owner ${what}`, () => {
     const google = threeScores();
-    edit(google.sheet());
+    const sheet = google.sheet();
+    edit(sheet);
     google.ahead += MINUTE;
     const board = google.get();
     assert.deepEqual([names(board.all).join(), names(board.week).join()], [all, week]);
     for (const row of board.all) assert.deepEqual(Object.values(row).map((value) => typeof value), COLUMN_TYPES);
 
     // The next score goes on a line of its own, under everything else.
-    const before = google.sheet().values().filter((line) => line.slice(0, 7).join(''));
+    const before = sheet.values().filter((line) => line.slice(0, 7).join(''));
     assert.equal(google.post(entry(run(1), 'DAN')).ok, true);
-    const after = google.sheet().values().filter((line) => line.slice(0, 7).join(''));
+    const after = sheet.values().filter((line) => line.slice(0, 7).join(''));
     assert.deepEqual(after.slice(0, -1), before);
     assert.equal(after.at(-1)[NAME - 1], 'DAN');
     for (const wait of [0, MINUTE]) {
       google.ahead += wait;
       for (const rows of [google.get().all, google.get().week]) assert.ok(names(rows).includes('DAN'));
     }
-    assert.equal(google.properties.size, 0);
+    assert.equal(google.properties.has('LAST_ERROR'), false);
   });
 }
 

@@ -86,11 +86,12 @@ class Range {
 
 class Sheet {
   constructor(google, name) {
-    Object.assign(this, { google, name, filter: null, frozen: 0 });
+    Object.assign(this, { google, name, id: google.tabs++, filter: null, frozen: 0 });
     this.lines = Array.from({ length: 1000 }, () => Array.from({ length: COLUMNS }, blankCell));
   }
 
   // What the script calls.
+  getSheetId() { return this.id; }
   getRange(line, column, height = 1, width = 1) {
     const inside = [line, column, height, width].every((n) => Number.isInteger(n) && n > 0) &&
       line + height - 1 <= this.lines.length && column + width - 1 <= COLUMNS;
@@ -126,9 +127,11 @@ class Book {
     if (this.google.broken) throw new Error('Service Spreadsheets failed while accessing document');
     return this.sheets.find((sheet) => sheet.name === name) || null;
   }
+  getSheets() { return [...this.sheets]; }
   insertSheet(name, index) {
     this.google.writing();
-    if (this.getSheetByName(name)) throw new Error(`A sheet with the name "${name}" already exists.`);
+    const taken = this.sheets.some((sheet) => sheet.name.toLowerCase() === name.toLowerCase());
+    if (taken) throw new Error(`A sheet with the name "${name}" already exists.`);
     const sheet = new Sheet(this.google, name);
     this.sheets.splice(index, 0, sheet);
     return sheet;
@@ -143,6 +146,7 @@ class Book {
 export function fakeGoogle({ code = read(CODE) } = {}) {
   const google = {
     book: null,        // the spreadsheet that the script was made from
+    tabs: 0,           // how many it has ever had
     cache: new Map(),
     properties: new Map(),
     ahead: 0,          // milliseconds the clock has been moved forward
@@ -188,6 +192,7 @@ export function fakeGoogle({ code = read(CODE) } = {}) {
     LockService: { getScriptLock: () => lock, getDocumentLock: () => null },
     PropertiesService: {
       getScriptProperties: () => ({
+        getProperty: (key) => google.properties.get(key) ?? null,
         setProperty: (key, value) => { google.properties.set(key, value); }
       })
     },
