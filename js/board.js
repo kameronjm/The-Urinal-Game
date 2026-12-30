@@ -96,6 +96,7 @@
   function addLocal(run) {
     var runs = local();
     var before = runs.find(function (r) { return r.seed === run.seed; });
+    if (before && before.score > run.score) return; // finished in another tab as well
     runs = runs.filter(function (r) { return r !== before; });
     runs.push({
       name: cleanName(run.name), seed: run.seed, score: run.score, scenes: run.scenes,

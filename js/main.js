@@ -27,7 +27,9 @@
   var GHOST_MS = 300;       // and this long after a menu appears
   var EARLY_MS = 400;       // and after a question: nobody has read it yet
   var HASTE_MS = 700;       // and longer where a hasty tap costs the run or your name
+  var STUBBORN_MS = 800;    // who keeps tapping for this long after that means it
   var RESTING_MS = 600;     // a finger that has not moved for this long is only holding the phone
+  var ROLL_PX = 20;         // and rolls about this far on its own
   var STALL_MS = 1000;      // no frame for this long means the phone had other business
   var DAY_MS = 24 * 60 * 60 * 1000;
   var WEEK_MS = 7 * DAY_MS;
@@ -249,17 +251,22 @@
   /*
    * A numbered list, driven by tap, digit keys or arrows and 2nd. It ignores
    * the first moment after it appears: that tap was meant for the last screen.
-   * So was the next one, if it follows right away.
+   * So was the next one, if it follows right away, but not for ever.
    */
   function numbered(items, back, wait) {
     var box = make('div', 'menu');
     var at = 0;
     var ready = 0;
+    var limit = 0;
     box.style.setProperty('--rows', Math.ceil(items.length / 2));
-    function hold(ms) { ready = Math.max(ready, performance.now() + ms); }
+    function hold(ms) {
+      ready = Math.max(ready, performance.now() + ms);
+      limit = ready + STUBBORN_MS;
+    }
     function settled() {
-      if (performance.now() > ready) return true;
-      hold(GHOST_MS);
+      var now = performance.now();
+      if (now > ready) return true;
+      ready = Math.min(limit, Math.max(ready, now + GHOST_MS));
       return false;
     }
     function act(i) {
@@ -623,8 +630,8 @@
 
     /*
      * CLEAR pauses the game but not your bladder, or everybody would stop to
-     * think. When it is the phone that gets in the way the clock does stop, and
-     * all that scene can lose is its speed bonus.
+     * think. Once it is full, so is the pause. When it is the phone that gets in
+     * the way the clock does stop, and all that scene can lose is its speed bonus.
      */
     function pause(byPhone) {
       if (run.over) return;
@@ -650,6 +657,7 @@
             else menu();
           }]
         ], resume, byPhone && HASTE_MS); // that 2 was meant for a urinal
+        paused.end = resume;
         guardBack(false);
         stage.covered = true; // the clock may be stopped: no peeking
         labelKeys(2);
@@ -685,12 +693,17 @@
       tap: function () { if (!paused) next(); },
       hide: hide,
       frame: function (now) {
-        if (paused) return;
+        if (stoppedAt) return;
         var t = now - since;
         if (state === 'right' && t > RIGHT_MS) proceed();
         if (state !== 'ask') return;
         var f = Math.max(0, t / scene.limit);
-        if (f >= 1) { fill(1); choose(E.TIMEOUT); return; }
+        if (f >= 1) {
+          if (paused) paused.end();
+          fill(1);
+          choose(E.TIMEOUT);
+          return;
+        }
         fill(f);
         if (f > nextTick) { audio.play('tick'); nextTick = f + 0.06; stage.mood('urgent'); }
       }
@@ -841,10 +854,15 @@
     audio.play('over');
   }
 
+  var refused = false; // the last name that was sent
+
   function post(record) {
     if (record.score > bestPosted(record.name)) notePosted(record.name, record.score);
     return board.submit(record).then(function (r) {
+      if (r.state === 'queued') return r;
       if (r.state === 'rejected') notePosted(record.name, 0);
+      refused = r.error === 'name';
+      if (refused && board.name() === record.name) board.setName('');
       return r;
     });
   }
@@ -856,7 +874,7 @@
     var note = make('p', 'center');
     var form = { node: node, field: input, sent: false, take: take, send: send, turned: null }; // sent, or back again
     input.value = board.name();
-    input.placeholder = 'NAME';
+    input.placeholder = refused ? 'NEW NAME' : 'NAME';
     input.maxLength = 10;
     input.setAttribute('aria-label', 'Your name for the high scores');
     input.setAttribute('autocomplete', 'off');
@@ -900,7 +918,7 @@
         } else if (r.error === 'name') {
           note.textContent = 'PICK ANOTHER NAME';
           input.value = '';
-          board.setName('');
+          input.placeholder = 'NEW NAME';
           form.sent = false;
           note.after(node);
           form.turned();
@@ -1158,15 +1176,19 @@
 
     function track(e, finger) {
       if (!screen.pick || (finger && !inCharge(finger))) return;
-      if (!stage.hover(stage.choiceAt(e.clientX, e.clientY)) || !finger) return;
-      finger.at = performance.now();
-      audio.play('move');
+      var changed = stage.hover(stage.choiceAt(e.clientX, e.clientY));
+      if (!finger) return;
+      if (Math.abs(e.clientX - finger.x) > ROLL_PX) {
+        finger.x = e.clientX;
+        finger.at = performance.now();
+      }
+      if (changed) audio.play('move');
     }
 
     ui.stage.addEventListener('pointerdown', function (e) {
       if (e.button) return;
       drop(find(e));
-      var finger = { id: e.pointerId, at: performance.now() };
+      var finger = { id: e.pointerId, x: e.clientX, at: performance.now() }; // where and when it last moved
       fingers.push(finger);
       ui.stage.setPointerCapture(e.pointerId);
       track(e, finger);
