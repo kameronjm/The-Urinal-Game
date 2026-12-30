@@ -1224,8 +1224,8 @@
     if (!pickUp()) menu();
     board.flush();
     window.addEventListener('online', function () { board.flush(); });
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-      navigator.serviceWorker.register('sw.js').catch(function () {});
+    if (/^https?:$/.test(location.protocol)) {
+      try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) { /* not on offer here */ }
     }
   }
 
