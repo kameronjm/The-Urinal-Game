@@ -495,7 +495,8 @@
     };
   }
 
-  // `saved` is a run that was cut off: its seed and the moves so far.
+  // `saved` is a run that was cut off: its seed, the moves so far, and the time
+  // spent on the question that was open.
   function rush(saved) {
     var seed = saved ? saved.seed : window.crypto && window.crypto.getRandomValues ?
       window.crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 4294967296);
@@ -534,10 +535,13 @@
       }
     }
 
-    function deal() {
+    function deal(spent) {
       draw();
       banner('');
-      if (scene.opening) card(); else ask();
+      if (scene.opening && !spent) card(); else ask();
+      if (!spent) return;
+      since -= spent;
+      fill(Math.min(1, spent / scene.limit));
     }
 
     function card() {
@@ -672,10 +676,11 @@
 
     // The page went out of sight, or did not get to draw for `lost` ms.
     function hide(lost) {
-      if (moves.length) stash(seed, moves);
-      if (lost && (paused || state !== 'ask')) return;
-      since += lost || 0;
-      pause(true);
+      if (!lost || (state === 'ask' && !paused)) {
+        since += lost || 0;
+        pause(true);
+      }
+      if (moves.length) stash(seed, moves, state === 'ask' ? (stoppedAt || performance.now()) - since : 0);
     }
 
     go('rush', {
@@ -719,7 +724,7 @@
     }
     guardBack(true);
     hud();
-    deal();
+    deal(saved && Number(saved.spent));
     if (saved) pause(true);
   }
 
@@ -728,8 +733,10 @@
    * goes out of sight, whatever run is at stake is written down: `done` once
    * only the name is missing. No arguments, and nothing is at stake any more.
    */
-  function stash(seed, moves, done) {
-    save('run', moves ? JSON.stringify({ v: E.VERSION, seed: seed, moves: moves, done: Boolean(done), at: Date.now() }) : '');
+  function stash(seed, moves, spent, done) {
+    save('run', moves ? JSON.stringify({
+      v: E.VERSION, seed: seed, moves: moves, spent: spent, done: Boolean(done), at: Date.now()
+    }) : '');
   }
 
   // Back to where that was. False if there is nothing to go back to.
@@ -849,7 +856,7 @@
     }
     screen.hide = function () {
       keep();
-      if (board.online && isBest()) stash(seed, moves, true);
+      if (board.online && isBest()) stash(seed, moves, 0, true);
     };
     audio.play('over');
   }
@@ -967,6 +974,7 @@
     var at = 0;
     var data = board.online ? board.cached() : null;
     var failed = false;
+    var put = 0; // how far down the list was put; anywhere else is where the player scrolled to
     var box = make('div', 'page');
     var bar = make('div', 'tabs');
     var list = make('ol', 'scores');
@@ -993,12 +1001,13 @@
       at = (i + tabs.length) % tabs.length;
       buttons.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === at)); });
       if (bar.contains(document.activeElement)) buttons[at].focus();
-      list.scrollTop = 0;
+      list.scrollTop = put = 0;
       draw();
     }
 
     function draw() {
       var all = rows();
+      var top = list.scrollTop;
       list.textContent = '';
       if (!all || !all.length) {
         list.append(make('li', 'note', !all && !failed ? 'LOADING...' :
@@ -1010,12 +1019,13 @@
         li.append(make('span', 'rank', r.rank), make('span', 'who', r.name), make('span', '', fmt(r.score)));
         list.append(li);
       });
-      // Too far down to be seen? Then start in the middle, but not of a row.
+      var row = list.firstChild.getBoundingClientRect().height;
+      if (Math.abs(top - put) > row / 2) { list.scrollTop = top; return; }
+      // Are you too far down to be seen? Then start in the middle, but not of a row.
       var me = list.querySelector('.me');
-      if (!me) return;
-      var row = me.getBoundingClientRect().height;
-      var above = me.offsetTop - list.firstChild.offsetTop;
-      if (above + row > list.clientHeight) list.scrollTop = Math.round((above - list.clientHeight / 2) / row) * row;
+      var above = me ? me.offsetTop - list.firstChild.offsetTop : 0;
+      list.scrollTop = above + row > list.clientHeight ? Math.round((above - list.clientHeight / 2) / row) * row : 0;
+      put = list.scrollTop;
     }
 
     var foot = numbered([['RUSH HOUR', startRush], ['MENU', menu]], menu);
