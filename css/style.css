@@ -251,7 +251,8 @@ button {
 
 .say {
   height: var(--say-h);
-  padding: calc(var(--px) * 3) calc(var(--px) * 4) 0;
+  /* 22 letters on the narrowest glass, plus the ends of a highlight: Firefox wants room for both on every line. */
+  padding: calc(var(--px) * 3) calc(var(--px) * 1) 0 calc(var(--px) * 4);
   overflow: hidden;
 }
 .say p + p { margin-top: calc(var(--px) * 1); }
