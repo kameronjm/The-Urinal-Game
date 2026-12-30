@@ -139,8 +139,9 @@
     },
     get muted() { return muted; },
     set muted(on) {
+      var was = muted;
       muted = Boolean(on);
-      if (!muted) unlock();
+      if (was && !muted) unlock(); // switched on by a tap. At the start there was none yet
     }
   };
 })(window.UG = window.UG || {});
