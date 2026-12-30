@@ -1240,7 +1240,7 @@
     document.addEventListener('focusin', function (e) {
       if (hasKeyboard || e.target.tagName !== 'INPUT') return;
       typing = window.innerWidth;
-      calc.classList.add('typing');
+      if (ui.digits.offsetHeight) calc.classList.add('typing'); // keys that are not there stay away
       calc.style.setProperty('--digit-h', ui.digits.offsetHeight + 'px');
       calc.style.setProperty('--fn-h', ui.keys.querySelector('.fn button').offsetHeight + 'px');
       calc.style.height = calc.offsetHeight + 'px';
