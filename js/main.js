@@ -433,7 +433,7 @@
   };
 
   function startRush() {
-    if (load('rules') || load('classic')) { rush(); return; }
+    if (load('rules')) { rush(); return; }
     // First time out: the house rules on one page.
     save('rules', '1');
     var list = make('ol', 'rule-list');
@@ -554,7 +554,7 @@
       moves.push([c, ms]);
       var before = E.multiplier(run.streak);
       var why = E.deciding(scene.slots, scene.door);
-      var gap = E.analyze(scene.slots, scene.door).room;
+      var spots = E.analyze(scene.slots, scene.door);
       var result = E.step(run, scene, c, ms);
       hud();
       stage.hover(Stage.NONE);
@@ -563,8 +563,8 @@
 
       if (result.ok) {
         banner('CORRECT!', true);
-        say(['inverse', '+' + result.points + (result.multiplier > 1 ? '  x' + result.multiplier : '')],
-          result.healed ? 'Ten in a row. Dignity restored.' : lines.right(why === 'room' && gap >= 3 ? 'far' : why));
+        say(['inverse', '+' + result.points / result.multiplier + (result.multiplier > 1 ? '  x' + result.multiplier : '')],
+          result.healed ? 'Ten in a row. Dignity restored.' : lines.right(why === 'room' && spots.room >= 3 ? 'far' : why));
         audio.play('right');
         audio.play(c === scene.slots.length ? 'door' : 'flush');
         if (result.healed) audio.play('heal');
@@ -578,7 +578,7 @@
         var lesson = make('p');
         lesson.append(make('span', 'spoken', 'It was '),
           make('span', 'inverse', result.best === scene.slots.length ? 'DOOR' : result.best + 1),
-          ' ' + lines.ruleFor(result.reason, why, gap));
+          ' ' + lines.ruleFor(result.reason, why === 'squeeze' && spots.tie ? 'tie' : why, spots.room));
         say(lines.wrong(result.reason), lesson, ['spoken', 'Press 2nd to go on.']);
         notice(run.over ? 'TAP TO FACE IT' : 'TAP TO GO ON', true);
         audio.play(c === E.TIMEOUT ? 'timeout' : 'wrong');
@@ -986,7 +986,8 @@
       stage.show({ slots: c.slots, looks: [12, 47, 5, 31, 8, 22], door: 'R' }, 'classic', { empty: true });
       placeKeys();
       stage.blink(E.analyze(c.slots, 'R').best);
-      say(['inverse', c.rule ? 'RULE ' + (at + 1) + ': ' + lines.rules[c.rule] : c.title], c.text,
+      say(['spoken', describe({ slots: c.slots, door: 'R' })],
+        ['inverse', c.rule ? 'RULE ' + (at + 1) + ': ' + lines.rules[c.rule] : c.title], c.text,
         ['dim', (at + 1) + '/' + RULE_CARDS.length + '  TAP FOR NEXT']);
     }
 

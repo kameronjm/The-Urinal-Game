@@ -10,8 +10,8 @@ The graphing calculator classic, rebuilt for the web. It opens without a signal,
 played.
 
 - **Classic Six**: the six scenes of the TI-83 game, with the same answers.
-- **Rush Hour**: a new bathroom every few seconds until your dignity runs out. This is the ranked one. New trouble
-  arrives as you go: The Big Guy, doors that move, urinals out of order, The Talker.
+- **Rush Hour**: a new bathroom every few seconds until your dignity runs out. This is the ranked one, and quick
+  answers score more. New trouble arrives as you go: The Big Guy, doors that move, urinals out of order, The Talker.
 
 | | Phone | Keyboard |
 |---|---|---|

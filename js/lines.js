@@ -173,7 +173,7 @@
   ];
 
   var CLASSIC_RETRY = {
-    taken: ['There is a man there. Try an empty one.', 'Whoa. Occupied. Pick again.'],
+    taken: ['There is a man there. Pick again.', 'Whoa. Occupied. Pick again.'],
     left: ['Come back. There is a good spot in there.', 'Leaving already? One of those works.']
   };
 
@@ -190,7 +190,7 @@
 
   // name goes in the big banner: 12 characters at most.
   var VENUES = {
-    diner: { name: 'DINER', isNew: '', card: 'Pick the right urinal before your bladder fills up.' },
+    diner: { name: 'DINER', isNew: '', card: 'Pick the right urinal before you burst. Faster pays more.' },
     office: { name: 'OFFICE', isNew: 'THE BIG GUY', card: 'Never stand next to him.' },
     bar: { name: 'BAR', isNew: 'THE DOOR MOVES', card: 'Check which end it is on.' },
     gas: { name: 'GAS STATION', isNew: 'OUT OF ORDER', card: 'Cannot be used. Still counts as a gap.' },
