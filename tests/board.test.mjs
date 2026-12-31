@@ -34,7 +34,7 @@ function open({ url = EXEC, disk = new Map(), network = noSignal, storage = work
   let clock = 0;
   let id = 0;
   const timers = new Map();
-  const page = { disk, network, requests: [], warnings: [] };
+  const page = { disk, network, requests: [], warnings: [], later: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) };
   const window = {
     UrinalEngine,
     JakeEngine,
@@ -457,6 +457,23 @@ test('one run the script chokes on does not hold up the others', async () => {
   await page.pass(5 * 60000);
   assert.deepEqual(page.queue(), [run(3).seed]);
   assert.equal(google.sheet().values().length, 3);
+});
+
+test('nor does one game hold up the other', async () => {
+  const google = fakeGoogle();
+  const page = open();
+  let busy = true;
+  for (const played of [jakeRun(4), ...[3, 4, 5, 6, 7].map((scenes) => run(scenes))]) page.board.submit(played);
+  await page.pass(1000);
+  page.network = async (to, options) => {
+    if (!JSON.parse(options.body).game) await page.later(15000);
+    else if (busy) { busy = false; return says({ ok: false, error: 'busy' })(); }
+    return script(google)(to, options);
+  };
+  await page.pass(2 * 60000 + 5000);
+  assert.deepEqual([page.queue('jake'), page.queue().length], [[], 1], 'Jake got his second try before Rush Hour was through');
+  await page.pass(60000);
+  assert.deepEqual([page.queue(), google.sheet().values().length], [[], 6]);
 });
 
 test('a board gives a score that is on its way four seconds to land first', async () => {

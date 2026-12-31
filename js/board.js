@@ -203,14 +203,13 @@
     });
   }
 
-  var flushing = null;
+  var flushing = {}; // by game, so that neither has to wait for the other
 
   function flush() {
-    if (!flushing) {
-      flushing = Promise.all(Object.keys(RULES).map(function (game) { return sendNext(game); }))
-        .then(function () { flushing = null; });
-    }
-    return flushing;
+    return Promise.all(Object.keys(RULES).map(function (game) {
+      if (!flushing[game]) flushing[game] = sendNext(game).then(function () { delete flushing[game]; });
+      return flushing[game];
+    }));
   }
 
   // ------------------------------------------------------------------ board

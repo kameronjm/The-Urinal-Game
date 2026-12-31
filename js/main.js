@@ -931,7 +931,7 @@
 
     if (who) screen.frame = who.draw;
     if (form) {
-      // A hasty tap gets the box no more than it gets the menu.
+      // The box does not take a tap that was meant for the last screen either.
       form.node.style.pointerEvents = 'none';
       setTimeout(function () { form.node.style.pointerEvents = ''; }, HASTE_MS);
       // 2nd deals with the name first, then with the menu.
@@ -1026,6 +1026,7 @@
           form.sent = false;
           note.after(node);
           form.turned();
+          if (note.offsetParent) screen.hide(); // it is waiting for a name again
         } else {
           note.textContent = 'NOT POSTED. RELOAD THE PAGE.';
         }
