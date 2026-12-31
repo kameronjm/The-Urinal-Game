@@ -92,6 +92,7 @@ class Sheet {
 
   // What the script calls.
   getSheetId() { return this.id; }
+  getName() { return this.name; }
   getRange(line, column, height = 1, width = 1) {
     const inside = [line, column, height, width].every((n) => Number.isInteger(n) && n > 0) &&
       line + height - 1 <= this.lines.length && column + width - 1 <= COLUMNS;
@@ -316,18 +317,18 @@ export async function startServer({ port = 0, trouble = '', slowMs = 9000, googl
 /*
  * A run the way the page sends it, played by the real engine so that it stays
  * valid when the rules are tuned. Answers right in `ms`, except for every
- * `slip`th scene, where the bladder wins.
+ * `slip`th scene, where the bladder wins. `rules` is js/engine.js or js/jake.js.
  */
-export function playRun(seed, { scenes = 10, slip = 0, ms = Engine.FAST_MS } = {}) {
-  const deck = Engine.createDeck(seed);
-  const run = Engine.createRun();
+export function playRun(seed, { rules = Engine, scenes = 10, slip = 0, ms = Engine.FAST_MS } = {}) {
+  const deck = rules.createDeck(seed);
+  const run = rules.createRun();
   const moves = [];
   while (!run.over && moves.length < scenes) {
     const scene = deck.next();
     const move = slip && (moves.length + 1) % slip === 0
       ? [Engine.TIMEOUT, scene.limit]
-      : [Engine.analyze(scene.slots, scene.door).best, Math.min(ms, scene.limit)];
-    Engine.step(run, scene, ...move);
+      : [rules.analyze(scene.slots, scene.door).best, Math.min(ms, scene.limit)];
+    rules.step(run, scene, ...move);
     moves.push(move);
   }
   return { seed, moves, score: run.score, scenes: run.scenes, bestStreak: run.bestStreak, level: run.level };

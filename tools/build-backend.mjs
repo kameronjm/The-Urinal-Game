@@ -1,6 +1,6 @@
 /*
  * Writes backend/Code.gs, the one file that gets pasted into Google Apps Script:
- * setup steps, js/engine.js, backend/server.js.
+ * setup steps, js/engine.js, js/jake.js, backend/server.js.
  *
  *   npm run build
  */
@@ -13,8 +13,8 @@ export const CODE = new URL('../backend/Code.gs', import.meta.url);
 // allow to the one Sheet the script belongs to.
 const HEADER = `/** @OnlyCurrentDoc */
 /*
- * The leaderboard for The Urinal Game. Made by "npm run build" from js/engine.js
- * and backend/server.js, so change those and not this file.
+ * The leaderboard for The Urinal Game. Made by "npm run build" from js/engine.js,
+ * js/jake.js and backend/server.js, so change those and not this file.
  *
  * SETUP, once, on a computer, with a personal Google account:
  *   1. Make a new Google Sheet. In its menu: Extensions > Apps Script.
@@ -26,7 +26,8 @@ const HEADER = `/** @OnlyCurrentDoc */
  *      Go to (your project) > Allow.
  *   5. Copy the web app URL, the one ending in /exec, into config.js.
  * To check it, open that URL in a private window. It should show text starting
- * with {"ok":true and there should be a Scores tab in your Sheet.
+ * with {"ok":true and there should be two new tabs in your Sheet: Scores, which is
+ * for Rush Hour, and Jake Mode.
  *
  * TAKING A SCORE DOWN: type anything in its Hide column, or delete the row. The
  * board follows within a minute. Sort and edit the rows as you like, but leave the
@@ -50,6 +51,7 @@ export function build() {
   return [
     HEADER,
     read(new URL('../js/engine.js', import.meta.url)),
+    read(new URL('../js/jake.js', import.meta.url)),
     read(new URL('../backend/server.js', import.meta.url))
   ].join('\n');
 }

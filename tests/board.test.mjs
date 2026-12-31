@@ -9,11 +9,14 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { fakeGoogle, playRun, startServer } from '../tools/dev-server.mjs';
 
-const UrinalEngine = createRequire(import.meta.url)('../js/engine.js');
+const require = createRequire(import.meta.url);
+const UrinalEngine = require('../js/engine.js');
+const JakeEngine = require('../js/jake.js');
 const source = readFileSync(new URL('../js/board.js', import.meta.url), 'utf8');
 const EXEC = 'https://script.google.com/macros/s/AKfycb_09-xyz/exec';
 
 const run = (scenes, name = 'ANN') => ({ name, ...playRun(scenes, { scenes }) });
+const jakeRun = (scenes, name = 'ANN') => ({ game: 'jake', name, ...playRun(scenes, { scenes, rules: JakeEngine }) });
 
 // Lets everything that is not waiting for the clock finish.
 async function settle() {
@@ -31,9 +34,10 @@ function open({ url = EXEC, disk = new Map(), network = noSignal, storage = work
   let clock = 0;
   let id = 0;
   const timers = new Map();
-  const page = { disk, network, requests: [], warnings: [] };
+  const page = { disk, network, requests: [], warnings: [], later: (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }) };
   const window = {
     UrinalEngine,
+    JakeEngine,
     crypto,
     UG_CONFIG: { leaderboardUrl: url },
     get localStorage() { return storage(disk); },
@@ -50,7 +54,7 @@ function open({ url = EXEC, disk = new Map(), network = noSignal, storage = work
     window, { warn: (text) => page.warnings.push(text) }, setTimeout, (timer) => timers.delete(timer)
   );
   page.board = window.UG.board;
-  page.queue = () => JSON.parse(disk.get('ug.queue') ?? '[]').map((waiting) => waiting.seed);
+  page.queue = (game) => JSON.parse(disk.get(game ? `ug.queue-${game}` : 'ug.queue') ?? '[]').map((waiting) => waiting.seed);
   page.pass = async (ms) => {
     const end = clock + ms;
     for (;;) {
@@ -70,6 +74,13 @@ const noSignal = () => Promise.reject(new TypeError('Failed to fetch'));
 const says = (answer) => async () => Response.json(answer);
 // The real script, without the web in between.
 const script = (google) => async (to, { method, body }) => Response.json(method === 'POST' ? google.post(body) : google.get());
+// The same as it was before Jake: whatever is not version 1 of Rush Hour is out of date, and there is one board.
+const scriptBeforeJake = (google) => async (to, options) => {
+  const sent = options.method === 'POST' && JSON.parse(options.body);
+  if (sent && sent.v !== UrinalEngine.VERSION) return Response.json({ ok: false, error: 'version', v: UrinalEngine.VERSION });
+  const { jake, ...answer } = await (await script(google)(to, options)).json();
+  return Response.json(answer);
+};
 // Never answers, until the page has had enough.
 const silence = (to, { signal }) => new Promise((resolve, reject) => {
   signal.addEventListener('abort', () => reject(signal.reason));
@@ -140,6 +151,39 @@ test('adding a run again changes its name and nothing else', async () => {
   assert.deepEqual(board.local()[0], { ...first, name: 'ANN' });
 });
 
+test('Jake has a list of his own', () => {
+  const { board, disk } = open();
+  for (const played of [run(5), jakeRun(8), jakeRun(3), run(3)]) board.addLocal(played);
+  const again = open({ disk }).board;
+  assert.deepEqual(again.local().map((r) => r.score), [run(5).score, run(3).score]);
+  assert.deepEqual(again.local('jake').map((r) => r.score), [jakeRun(8).score, jakeRun(3).score]);
+});
+
+test('his best from before he was ranked was only a number, and goes on that list', () => {
+  const disk = new Map([['ug.jake', '4200'], ['ug.name', '"ZOE"']]);
+  const list = (page) => page.board.local('jake').map((r) => [r.name, r.score]);
+  // This one takes nothing longer than what is there. The number has to outlive that.
+  const brimful = (map) => ({
+    ...works(map),
+    setItem: (key, value) => {
+      if (value.length > (map.get(key) ?? '').length) throw new Error('QuotaExceededError');
+      map.set(key, value);
+    }
+  });
+  for (const storage of [brimful, works, works]) {
+    const page = open({ disk, storage });
+    assert.deepEqual([list(page), page.board.local()], [[['ZOE', 4200]], []]);
+  }
+  // A tab from back then goes on writing it down that way.
+  for (const [number, best] of [['300', 4200], ['5000', 5000]]) {
+    disk.set('ug.jake', number);
+    assert.deepEqual(list(open({ disk })), [['ZOE', best]]);
+  }
+  for (const rubbish of ['', '{', 'null', '"hello"', '0', '-5', '{}', '[]']) {
+    assert.deepEqual(list(open({ disk: new Map([['ug.jake', rubbish]]) })), [], rubbish);
+  }
+});
+
 // ---------------------------------------------------------------- the board
 
 test('a run goes to Google and comes back as a row that is yours', async (t) => {
@@ -151,15 +195,35 @@ test('a run goes to Google and comes back as a row that is yours', async (t) => 
   assert.deepEqual(await bob.board.submit(run(9, 'BOB')), { state: 'ok', rank: 1, players: 1, best: run(9).score });
   assert.deepEqual(await ann.board.submit(run(6)), { state: 'ok', rank: 2, players: 2, best: run(6).score });
 
-  const { all, week, players, at } = await ann.board.fetch();
+  const { all, week, players, at, jake } = await ann.board.fetch();
   const rows = all.map(({ rank, name, score, me }) => [rank, name, score, me]);
   assert.deepEqual(rows, [[1, 'BOB', run(9).score, false], [2, 'ANN', run(6).score, true]]);
   assert.deepEqual(week, all);
   assert.equal(players, 2);
   assert.ok(Math.abs(at - Date.now()) < 60000);
   assert.deepEqual((await bob.board.fetch()).all.map((row) => row.me), [true, false]);
-  assert.deepEqual(open({ disk: ann.disk }).board.cached(), { all, week, players, at }, 'there at once next time');
+  assert.deepEqual(open({ disk: ann.disk }).board.cached(), { all, week, players, at, jake }, 'there at once next time');
   assert.deepEqual([ann.queue(), ann.warnings], [[], []]);
+});
+
+test('and so does one of Jake\'s, on a board of its own', async () => {
+  const google = fakeGoogle();
+  const network = script(google);
+  const [ann, bob] = [open({ network }), open({ network })];
+  await ann.board.submit(run(9));
+  assert.deepEqual(await bob.board.submit(jakeRun(7, 'BOB')), { state: 'ok', rank: 1, players: 1, best: jakeRun(7).score });
+  assert.deepEqual(await ann.board.submit(jakeRun(4)), { state: 'ok', rank: 2, players: 2, best: jakeRun(4).score });
+  assert.equal(JSON.parse(ann.requests[0].body).game, undefined);
+  assert.deepEqual([JSON.parse(ann.requests[1].body).game, JSON.parse(ann.requests[1].body).v], ['jake', JakeEngine.VERSION]);
+
+  await ann.board.fetch();
+  const who = (rows) => rows.map(({ rank, name, me }) => [rank, name, me]);
+  for (const { board } of [ann, open({ disk: ann.disk })]) {
+    assert.deepEqual([who(board.cached().all), board.cached().players], [[[1, 'ANN', true]], 1]);
+    assert.deepEqual([who(board.cached('jake').all), board.cached('jake').players], [[[1, 'BOB', false], [2, 'ANN', true]], 2]);
+    assert.deepEqual(board.cached('jake').week, board.cached('jake').all);
+  }
+  assert.deepEqual([ann.queue(), ann.queue('jake'), ann.warnings], [[], [], []]);
 });
 
 test('requests are ones Apps Script can answer, and the secret stays out of the URL', async () => {
@@ -248,7 +312,7 @@ for (const [what, network] of Object.entries(PASSING)) {
     const page = open({ network });
     const sent = page.board.submit(run(5));
     await page.pass(20000);
-    assert.deepEqual(await sent, { state: 'queued' });
+    assert.deepEqual(await sent, { state: 'queued', behind: false });
     assert.deepEqual(page.queue(), [run(5).seed]);
 
     page.network = script(google);
@@ -271,10 +335,47 @@ test('a final no is not asked again', async () => {
 test('a page with newer rules than the script keeps its scores until the owner catches up', async () => {
   const google = fakeGoogle();
   const page = open({ network: says({ ok: false, error: 'version', v: UrinalEngine.VERSION - 1 }) });
-  assert.deepEqual(await page.board.submit(run(5)), { state: 'queued' });
+  assert.deepEqual(await page.board.submit(run(5)), { state: 'queued', behind: true });
   page.network = script(google);
   await page.pass(60000);
   assert.deepEqual([page.queue(), google.get().all[0].score], [[], run(5).score]);
+});
+
+test('a script that has never heard of Jake keeps his runs waiting, and nothing else', async () => {
+  const google = fakeGoogle();
+  const page = open();
+  for (const played of [jakeRun(4), jakeRun(6), run(5)]) page.board.submit(played);
+  await page.pass(1000);
+  page.network = scriptBeforeJake(google);
+  await page.pass(60000);
+  // In a queue of their own, because a tab from before Jake crosses off whatever this script refuses.
+  assert.deepEqual([page.queue(), page.queue('jake').sort()], [[], [jakeRun(4).seed, jakeRun(6).seed]]);
+  assert.deepEqual(await page.board.submit(jakeRun(4)), { state: 'queued', behind: true });
+  assert.equal((await page.board.submit(run(7))).state, 'ok');
+
+  await page.board.fetch();
+  assert.equal(page.board.cached().all[0].me, true);
+  assert.equal(page.board.cached('jake'), null);
+  assert.match(page.warnings.join(), /no version of the rules for Jake Mode.*Deploy the latest backend\/Code\.gs/);
+
+  page.network = script(google);
+  await page.pass(60000);
+  assert.deepEqual(page.queue('jake'), []);
+  await page.board.fetch();
+  assert.equal(page.board.cached('jake').all[0].score, jakeRun(6).score);
+  assert.deepEqual([google.get().players, google.get().jake.players], [1, 1]);
+});
+
+test('the same seed in both games is two runs', async () => {
+  const google = fakeGoogle();
+  const page = open();
+  page.board.submit(run(5));
+  page.board.submit(jakeRun(5));
+  assert.deepEqual([page.queue(), page.queue('jake')], [[5], [5]]);
+  page.network = script(google);
+  await page.pass(60000);
+  assert.deepEqual([page.queue(), page.queue('jake')], [[], []]);
+  assert.deepEqual([google.get().players, google.get().jake.players], [1, 1]);
 });
 
 test('a refused name can be changed', async () => {
@@ -299,7 +400,7 @@ test('a dropped connection gets one more try, a second later', async () => {
   const dead = open();
   const failed = dead.board.submit(run(5));
   await dead.pass(10000);
-  assert.deepEqual(await failed, { state: 'queued' });
+  assert.deepEqual(await failed, { state: 'queued', behind: false });
   assert.equal(dead.requests.length, 2);
 });
 
@@ -310,7 +411,7 @@ test('it waits twenty seconds for an answer and not a moment longer', async () =
   await page.pass(19999);
   assert.equal(answer, null);
   await page.pass(1);
-  assert.deepEqual(answer, { state: 'queued' });
+  assert.deepEqual(answer, { state: 'queued', behind: false });
   assert.equal(page.requests.length, 1, 'whoever took that long will not be quicker now');
 });
 
@@ -358,6 +459,23 @@ test('one run the script chokes on does not hold up the others', async () => {
   assert.equal(google.sheet().values().length, 3);
 });
 
+test('nor does one game hold up the other', async () => {
+  const google = fakeGoogle();
+  const page = open();
+  let busy = true;
+  for (const played of [jakeRun(4), ...[3, 4, 5, 6, 7].map((scenes) => run(scenes))]) page.board.submit(played);
+  await page.pass(1000);
+  page.network = async (to, options) => {
+    if (!JSON.parse(options.body).game) await page.later(15000);
+    else if (busy) { busy = false; return says({ ok: false, error: 'busy' })(); }
+    return script(google)(to, options);
+  };
+  await page.pass(2 * 60000 + 5000);
+  assert.deepEqual([page.queue('jake'), page.queue().length], [[], 1], 'Jake got his second try before Rush Hour was through');
+  await page.pass(60000);
+  assert.deepEqual([page.queue(), google.sheet().values().length], [[], 6]);
+});
+
 test('a board gives a score that is on its way four seconds to land first', async () => {
   const google = fakeGoogle();
   const page = open({ network: async (to, options) => { await settle(); return script(google)(to, options); } });
@@ -392,7 +510,7 @@ test('with storage off or full, everything works until the tab closes', async ()
 
     const sent = page.board.submit(run(5));
     await page.pass(1000);
-    assert.deepEqual(await sent, { state: 'queued' });
+    assert.equal((await sent).state, 'queued');
     page.network = script(google);
     await page.board.flush();
     assert.equal((await page.board.fetch()).all[0].me, true);
@@ -414,12 +532,14 @@ test('once storage works again, it is used', () => {
 });
 
 test('rubbish in storage is ignored', async () => {
-  for (const rubbish of ['', '{', 'null', '7', '"hello"', '{}', '[]', '[null,7,"hello",{},[]]', '{"all":7}', '{"all":[]}']) {
+  for (const rubbish of ['', '{', 'null', '7', '"hello"', '{}', '[]', '[null,7,"hello",{},[]]', '{"all":7}', '{"all":[]}',
+    '{"jake":7}', '{"jake":{"all":[]}}']) {
     const google = fakeGoogle();
-    const disk = new Map(['name', 'pid', 'local', 'queue', 'board'].map((key) => [`ug.${key}`, rubbish]));
+    const disk = new Map(['name', 'pid', 'local', 'local-jake', 'queue', 'queue-jake', 'board'].map((key) => [`ug.${key}`, rubbish]));
     const { board, requests } = open({ disk, network: script(google) });
     assert.equal(typeof board.name(), 'string');
     assert.deepEqual([board.local(), board.cached()], [[], null], rubbish);
+    assert.deepEqual([board.local('jake'), board.cached('jake')], [[], null], rubbish);
     await board.flush();
     assert.equal(requests.length, 0);
     board.addLocal(run(5));

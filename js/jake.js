@@ -5,15 +5,18 @@
  * the most people wish they had waited. Bathrooms, clock and points are those of
  * Rush Hour (js/engine.js). Only the manners are missing.
  *
- * Nothing in here goes to the leaderboard, so the script behind it does not have
- * to know about Jake.
+ * The leaderboard replays his runs with this same code, as it does with those of
+ * Rush Hour. Changing anything here that affects scenes or scores? Bump VERSION,
+ * rebuild the backend and redeploy it.
  */
 var JakeEngine = (function (E) {
   'use strict';
 
-  // Goes with a run that was cut off. Not a number, so that a page from before
-  // Jake does not take the run for one of its own.
-  var VERSION = 'jake-1';
+  // The last two digits are his own. The rest is Rush Hour's, because a change to
+  // its clock or its points is a change to his. That makes it higher than any of
+  // Rush Hour's own, so a script that has never heard of Jake says it is behind,
+  // and the page keeps his runs until it has caught up.
+  var VERSION = E.VERSION * 100 + 1;
 
   var OPEN = E.OPEN;
   var MAN = E.MAN;
@@ -277,23 +280,9 @@ var JakeEngine = (function (E) {
     return out;
   }
 
-  function isInt(v, min, max) {
-    return typeof v === 'number' && v >= min && v <= max && Math.floor(v) === v;
-  }
-
   // A run from its seed and its moves, or null if this game cannot have made them.
   function replay(seed, moves) {
-    if (!isInt(seed, 0, 4294967295) || !Array.isArray(moves) || !moves.length) return null;
-    var deck = createDeck(seed);
-    var run = createRun();
-    for (var i = 0; i < moves.length; i++) {
-      if (run.over) return null;
-      var scene = deck.next();
-      var move = moves[i];
-      if (!Array.isArray(move) || !isInt(move[0], E.TIMEOUT, scene.slots.length) || !isInt(move[1], 0, scene.limit)) return null;
-      step(run, scene, move[0], move[1]);
-    }
-    return run;
+    return E.replay(seed, moves, { createDeck: createDeck, createRun: createRun, step: step });
   }
 
   return {

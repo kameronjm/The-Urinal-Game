@@ -164,6 +164,12 @@
     var grid = odd ? dpr : 1;
     ui.lcd.style.left = Math.round(at.left * grid) / grid - at.left + 'px';
     ui.lcd.style.top = Math.round(at.top * grid) / grid - at.top + 'px';
+    // A page that is too tall for this glass has to do without its extras.
+    var text = ui.panel.firstChild;
+    if (text) {
+      text.classList.remove('tight');
+      text.classList.toggle('tight', text.scrollHeight > text.clientHeight + 1);
+    }
     // On a page of text the scene is hidden, but the keys still go by its columns.
     stage.fit(cols * px, ui.stage.getBoundingClientRect().height || 100 * px, scale, step);
     placeKeys();
@@ -255,6 +261,8 @@
    * A numbered list, driven by tap, digit keys or arrows and 2nd. It ignores
    * the first moment after it appears: that tap was meant for the last screen.
    * So was the next one, if it follows right away, but not for ever.
+   *
+   * A long list ends with two short ones, which share a line on a narrow glass.
    */
   function numbered(items, back, wait) {
     var box = make('div', 'menu');
@@ -291,6 +299,11 @@
       buttons.forEach(function (b, j) { b.classList.toggle('at', j === at); });
       if (i >= 0 && box.contains(document.activeElement)) buttons[i].focus(); // the cursor and the focus are one
     }
+    if (items.length > 3) {
+      var pair = make('div', 'pair');
+      pair.append(buttons[items.length - 2], buttons[items.length - 1]);
+      box.append(pair);
+    }
     mark(0);
     hold(wait || GHOST_MS);
     return {
@@ -314,12 +327,12 @@
   function soundLabel() { return 'SOUND: ' + (audio.muted ? 'OFF' : 'ON'); }
 
   function menu(at) {
-    var best = board.local()[0];
+    var best = Math.max(myBest(RUSH), myBest(JAKE));
     var list = numbered([
       ['CLASSIC SIX', classic, 'UNTIMED'],
       ['RUSH HOUR', startRush, 'RANKED'],
-      ['JAKE MODE', meetJake, 'RUDE'],
-      ['HIGH SCORES', scores, best ? fmt(best.score) : ''],
+      ['JAKE MODE', meetJake, 'RANKED &\u00A0RUDE'], // where there is only room for one, that is the first
+      ['HIGH SCORES', scores, best ? fmt(best) : ''],
       ['RULES', rules],
       [soundLabel(), function () {
         audio.muted = !audio.muted;
@@ -330,9 +343,6 @@
       }]
     ]);
     list.mark(typeof at === 'number' ? at : load('classic') ? 1 : 0);
-    var pair = make('div', 'pair'); // the two short ones share a line on a narrow glass
-    pair.append(list.box.children[4], list.box.children[5]);
-    list.box.append(pair);
     ui.panel.textContent = '';
     ui.panel.append(list.box);
 
@@ -461,10 +471,13 @@
   // ------------------------------------------------- rush hour and jake mode
 
   // The same game with and without manners. `rules` deals and marks, `words` has
-  // the texts, `rest` is how long a right answer with that text stays up, and
-  // `over` is what happens once a run has ended.
-  var RUSH = { rules: E, words: lines, rest: function () { return RIGHT_MS; }, over: results };
-  var JAKE = { rules: J, words: lines.jake, rest: function (story) { return STORY_MS + LETTER_MS * story.length; }, over: jakeResults };
+  // the texts, `rest` is how long a right answer with that text stays up, `id` is
+  // what the leaderboard calls it, and `line` where the menu opens afterwards.
+  var RUSH = { rules: E, words: lines, rest: function () { return RIGHT_MS; } };
+  var JAKE = {
+    rules: J, words: lines.jake, id: 'jake', line: 2,
+    rest: function (story) { return STORY_MS + LETTER_MS * story.length; }
+  };
 
   function rush() { play(RUSH); }
   function jake() { play(JAKE); }
@@ -674,13 +687,13 @@
     }
 
     function proceed() {
-      if (run.over) game.over(run, seed, moves, venue);
+      if (run.over) results(game, run, seed, moves, venue);
       else deal();
     }
 
     function quit() {
-      if (run.score) game.over(run, seed, moves, venue);
-      else menu(isJake ? 2 : undefined);
+      if (run.score) results(game, run, seed, moves, venue);
+      else menu(game.line);
     }
 
     /*
@@ -828,42 +841,57 @@
     ui.panel.append(box);
     go('page', { key: list.key });
     ui.aloud.textContent = nodes.map(function (n) {
-      return n.tagName === 'FORM' || !n.innerText ? '' : n.innerText.replace(/\s+/g, ' ');
+      return !n.innerText || n.tagName === 'FORM' || n.querySelector('form') ? '' : n.innerText.replace(/\s+/g, ' ');
     }).join('. ');
     labelKeys(list.count, 'Back');
     return list;
   }
 
-  function posted() {
-    try { return JSON.parse(load('posted')) || {}; } catch (e) { return {}; }
+  // The best score on this device, or the best of the others if you say which run.
+  function myBest(game, seed) {
+    var run = board.local(game.id).find(function (r) { return r.seed !== seed; });
+    return run ? run.score : 0;
   }
 
-  function notePosted(name, score) {
-    var all = posted();
-    all[name] = { score: score, at: Date.now() };
-    save('posted', JSON.stringify(all));
+  // What has been sent to the leaderboard, by name: the best score, and when.
+  function postedKey(id) { return id ? 'posted-' + id : 'posted'; }
+
+  function posted(id) {
+    try { return JSON.parse(load(postedKey(id))) || {}; } catch (e) { return {}; }
+  }
+
+  function notePosted(record, score) {
+    var all = posted(record.game);
+    all[record.name] = { score: score, at: Date.now() };
+    save(postedKey(record.game), JSON.stringify(all));
   }
 
   /*
    * The world board shows everybody's best run, ever and this week. So a run is
    * worth posting if it beats all that went out under that name in seven days.
    */
-  function bestPosted(name) {
-    var p = posted()[name];
+  function bestPosted(record) {
+    var p = posted(record.game)[record.name];
     return p && Date.now() - p.at < WEEK_MS ? p.score : 0;
   }
 
-  function results(run, seed, moves, venue) {
+  function results(game, run, seed, moves, venue) {
     guardBack(false);
-    var title = lines.title(run.score);
+    var words = game.words;
+    var isJake = game === JAKE;
+    var title = words.title(run.score);
+    var best = myBest(game, seed);
+    var guys = fmt(run.guys) + (run.guys === 1 ? ' guy' : ' guys');
     var record = {
-      name: board.name(), seed: seed, moves: moves, score: run.score,
+      game: game.id, name: board.name(), seed: seed, moves: moves, score: run.score,
       scenes: run.scenes, bestStreak: run.bestStreak, level: run.level
     };
     // The box is there after a poor run too: phones get passed around.
-    var form = run.score ? nameForm(record) : null;
+    var form = run.score ? nameForm(record, isJake && 'YOUR NAME?') : null;
+    // Jake would like to know who that was, or else he has something to say.
+    var who = isJake && withJake(run.over && !run.won, [form ? form.node : make('p', '', words.quip())]);
 
-    function isBest() { return form && !form.sent && (!board.online || run.score > bestPosted(record.name)); }
+    function isBest() { return form && !form.sent && (!board.online || run.score > bestPosted(record)); }
 
     function keep() {
       if (!form) return;
@@ -880,20 +908,32 @@
       };
     }
 
+    var toMenu = leaveTo(function () { menu(game.line); });
     var list = page([
-      make('p', '', run.won ? 'THERE ARE NO MORE BATHROOMS' : 'DIGNITY: ' + (run.dignity || 'NONE') + ' LEFT'),
+      make('p', isJake ? 'center extra' : '', run.won ? words.won : run.over && words.over ||
+        words.lives + ': ' + (run.dignity || 'NONE') + ' LEFT'),
       make('p', 'big center', fmt(run.score)),
       make('p', 'center', title),
-      make('p', 'small center dim', run.scenes + (run.scenes === 1 ? ' SCENE' : ' SCENES') + '  STREAK ' + run.bestStreak + '  ' + venue.name),
-      form ? form.node : ''
+      make('p', 'small center dim', isJake ?
+        guys.toUpperCase() + ' BOTHERED  ' + (run.score > best ? 'NEW BEST' : best ? 'BEST ' + fmt(best) : '') :
+        run.scenes + (run.scenes === 1 ? ' SCENE' : ' SCENES') + '  STREAK ' + run.bestStreak + '  ' + venue.name),
+      who ? make('div', 'spacer') : '',
+      who ? who.node : form ? form.node : ''
     ], [
-      ['PLAY AGAIN', leaveTo(rush)],
-      ['HIGH SCORES', leaveTo(scores)],
-      ['SHARE', function () { share('I scored ' + fmt(run.score) + ' in The Urinal Game. Rank: ' + title + '.', list, 2); }],
-      ['MENU', leaveTo(menu)]
-    ], leaveTo(menu), HASTE_MS);
+      ['PLAY AGAIN', leaveTo(function () { play(game); })],
+      ['HIGH SCORES', leaveTo(function () { scores(game); })],
+      ['SHARE', function () {
+        share((isJake ? 'Jake stood right next to ' + guys + ' in The Urinal Game. Nobody had asked. ' + fmt(run.score) + ' points.' :
+          'I scored ' + fmt(run.score) + ' in The Urinal Game.') + ' Rank: ' + title + '.', list, 2, isJake && JAKE_PAGE);
+      }],
+      ['MENU', toMenu]
+    ], toMenu, HASTE_MS);
 
+    if (who) screen.frame = who.draw;
     if (form) {
+      // The box does not take a tap that was meant for the last screen either.
+      form.node.style.pointerEvents = 'none';
+      setTimeout(function () { form.node.style.pointerEvents = ''; }, HASTE_MS);
       // 2nd deals with the name first, then with the menu.
       form.turned = function () { list.mark(isBest() ? -1 : 0); list.hold(GHOST_MS); };
       form.turned();
@@ -910,32 +950,33 @@
     }
     screen.hide = function () {
       keep();
-      if (board.online && isBest()) stash({ v: E.VERSION, seed: seed, moves: moves, spent: 0, done: true });
+      if (board.online && isBest()) stash({ v: game.rules.VERSION, seed: seed, moves: moves, spent: 0, done: true });
     };
+    screen.hide(); // batteries die without saying so
     audio.play('over');
   }
 
   var refused = false; // the last name that was sent
 
   function post(record) {
-    if (record.score > bestPosted(record.name)) notePosted(record.name, record.score);
+    if (record.score > bestPosted(record)) notePosted(record, record.score);
     return board.submit(record).then(function (r) {
       if (r.state === 'queued') return r;
-      if (r.state === 'rejected') notePosted(record.name, 0);
+      if (r.state === 'rejected') notePosted(record, 0);
       refused = r.error === 'name';
       if (refused && board.name() === record.name) board.setName('');
       return r;
     });
   }
 
-  function nameForm(record) {
+  function nameForm(record, prompt) {
     var node = make('form', 'name-form');
     var input = make('input');
     var button = make('button', '', board.online ? 'POST' : 'SAVE');
     var note = make('p', 'center');
     var form = { node: node, field: input, sent: false, take: take, send: send, turned: null }; // sent, or back again
     input.value = board.name();
-    input.placeholder = refused ? 'NEW NAME' : 'NAME';
+    input.placeholder = refused ? 'NEW NAME' : prompt || 'NAME';
     input.maxLength = 10;
     input.setAttribute('aria-label', 'Your name for the high scores');
     input.setAttribute('autocomplete', 'off');
@@ -966,23 +1007,26 @@
       form.sent = true;
       stash();
       audio.play('key');
+      note.classList.remove('small');
       node.replaceWith(note);
       form.turned();
       if (!board.online) { note.textContent = 'SAVED ON THIS DEVICE'; return; }
       note.textContent = 'POSTING...';
       post(record).then(function (r) {
         if (r.state === 'ok') {
-          note.textContent = 'YOU ARE #' + fmt(r.rank) + ' OF ' + fmt(r.players);
+          note.textContent = 'YOU ARE #' + fmt(r.rank) + ' OF\u00A0' + fmt(r.players);
           if (note.offsetParent) audio.play('heal'); // still to be seen, so not into the next game
         } else if (r.state === 'queued') {
-          note.textContent = 'NO SIGNAL. WILL POST LATER.';
+          note.textContent = r.behind ? 'BOARD OUT OF DATE. WILL POST LATER.' : 'NO SIGNAL. WILL POST LATER.';
         } else if (r.error === 'name') {
           note.textContent = 'PICK ANOTHER NAME';
+          if (prompt) note.classList.add('small'); // next to Jake there is less room, and the box is coming back
           input.value = '';
           input.placeholder = 'NEW NAME';
           form.sent = false;
           note.after(node);
           form.turned();
+          if (note.offsetParent) screen.hide(); // it is waiting for a name again
         } else {
           note.textContent = 'NOT POSTED. RELOAD THE PAGE.';
         }
@@ -996,7 +1040,8 @@
   function share(text, list, i, page) {
     var url = document.querySelector('link[rel=canonical]').href + (page || '');
 
-    function done(ok) { list.rename(i, ok ? 'COPIED' : 'COULD NOT COPY'); }
+    // Eight letters at most, or MENU moves over on a narrow glass.
+    function done(ok) { list.rename(i, ok ? 'COPIED' : 'NO LUCK'); }
 
     // In-app browsers often have the new way to copy and then refuse it.
     function copyTheOldWay() {
@@ -1022,38 +1067,61 @@
     });
   }
 
-  function scores() {
-    var tabs = board.online ? [['all', 'WORLD'], ['week', 'WEEK'], ['local', 'MINE']] : [['local', 'THIS DEVICE']];
+  /*
+   * Two rows of tabs: which game, and which of its lists. The arrows go through
+   * all the lists of one game and on to those of the other, except for somebody
+   * who has tabbed to the upper row: there they go from game to game.
+   */
+  function scores(game) {
+    var games = [[RUSH, 'RUSH HOUR'], [JAKE, 'JAKE MODE']];
+    var lists = board.online ? [['all', 'WORLD'], ['week', 'WEEK'], ['local', 'MINE']] : [['local', 'THIS DEVICE']];
     var at = 0;
-    var data = board.online ? board.cached() : null;
-    var failed = false;
+    var answer = ''; // what has become of asking for the boards: nothing yet, 'ok' or 'failed'
     var put = 0; // how far down the list was put; anywhere else is where the player scrolled to
     var box = make('div', 'page');
-    var bar = make('div', 'tabs');
     var list = make('ol', 'scores');
-    bar.setAttribute('role', 'tablist');
 
-    var buttons = tabs.map(function (tab, i) {
-      var b = make('button', '', tab[1]);
-      b.type = 'button';
-      b.setAttribute('role', 'tab');
-      b.addEventListener('click', function () { audio.play('key'); pick(i); });
-      bar.append(b);
-      return b;
-    });
+    function tabs(items, label, select) {
+      var bar = make('div', 'tabs');
+      bar.setAttribute('role', 'tablist');
+      bar.setAttribute('aria-label', label);
+      var buttons = items.map(function (item, i) {
+        var b = make('button', '', item[1]);
+        b.type = 'button';
+        b.setAttribute('role', 'tab');
+        b.addEventListener('click', function () { audio.play('key'); select(i); });
+        bar.append(b);
+        return b;
+      });
+      box.append(bar);
+      return function (chosen) {
+        buttons.forEach(function (b, i) { b.setAttribute('aria-selected', String(i === chosen)); });
+        if (bar.contains(document.activeElement)) buttons[chosen].focus();
+      };
+    }
+
+    function gameAt() { return Math.floor(at / lists.length); }
+
+    function listAt() { return at % lists.length; }
+
+    var showGame = tabs(games, 'Game', function (i) { pick(i * lists.length + listAt()); });
+    var showList = tabs(lists, 'Scores', function (i) { pick(gameAt() * lists.length + i); });
 
     function rows() {
-      var which = tabs[at][0];
-      if (which === 'local') return board.local().map(function (r, i) {
+      var id = games[gameAt()][0].id;
+      var which = lists[listAt()][0];
+      if (which === 'local') return board.local(id).map(function (r, i) {
         return { rank: i + 1, name: r.name || 'ANON', score: r.score };
       });
+      var data = board.cached(id);
       return data ? data[which] : null;
     }
 
     function pick(i) {
-      at = (i + tabs.length) % tabs.length;
-      buttons.forEach(function (b, j) { b.setAttribute('aria-selected', String(j === at)); });
-      if (bar.contains(document.activeElement)) buttons[at].focus();
+      var all = games.length * lists.length;
+      at = (i + all) % all;
+      showGame(gameAt());
+      showList(listAt());
       list.scrollTop = put = 0;
       draw();
     }
@@ -1063,8 +1131,8 @@
       var top = list.scrollTop;
       list.textContent = '';
       if (!all || !all.length) {
-        list.append(make('li', 'note', !all && !failed ? 'LOADING...' :
-          !all ? (board.badUrl ? 'CHECK CONFIG.JS' : 'NO SIGNAL IN HERE.') : 'NOBODY YET. GO ON THEN.'));
+        list.append(make('li', 'note', all ? 'NOBODY YET. GO ON THEN.' : !answer ? 'LOADING...' :
+          board.badUrl ? 'CHECK CONFIG.JS' : answer === 'ok' ? 'BOARD OUT OF DATE.' : 'NO SIGNAL IN HERE.'));
         return;
       }
       all.forEach(function (r) {
@@ -1081,22 +1149,23 @@
       put = list.scrollTop;
     }
 
-    var foot = numbered([['RUSH HOUR', startRush], ['MENU', menu]], menu);
-    box.append(bar, list, foot.box);
+    var foot = numbered([['PLAY', function () { if (gameAt()) startJake(); else startRush(); }], ['MENU', menu]], menu);
+    box.append(list, foot.box);
     ui.panel.textContent = '';
     ui.panel.append(box);
     var self = {
       key: function (k) {
-        if (k === 'LEFT') pick(at - 1);
-        else if (k === 'RIGHT') pick(at + 1);
+        var step = box.firstChild.contains(document.activeElement) ? lists.length : 1;
+        if (k === 'LEFT') pick(at - step);
+        else if (k === 'RIGHT') pick(at + step);
         else foot.key(k);
       }
     };
     go('page', self);
     labelKeys(foot.count, 'Back');
-    pick(0);
+    pick(game === JAKE ? lists.length : 0);
     if (board.online) {
-      board.fetch().then(function (fresh) { data = fresh; }, function () { failed = true; }).then(function () {
+      board.fetch().then(function () { answer = 'ok'; }, function () { answer = 'failed'; }).then(function () {
         if (screen === self) draw();
       });
     }
@@ -1129,7 +1198,7 @@
   var JAKE_PAGE = '#jake';
 
   function meetJake() {
-    var best = Number(load('jake')) || 0;
+    var best = myBest(JAKE);
     var head = make('p', 'head');
     var who = withJake(false, [make('p', '', lines.jake.quip())]);
     head.append(make('span', '', 'JAKE MODE'), make('small', '', best ? 'BEST ' + fmt(best) : ''));
@@ -1137,35 +1206,12 @@
       [['PLAY', jake], ['MENU', back]], back);
     screen.frame = who.draw;
 
-    function back() { menu(2); }
+    function back() { menu(JAKE.line); }
   }
 
-  // Nothing to post and no name to ask for: his best stays on this device.
-  function jakeResults(run) {
-    guardBack(false);
-    var best = Number(load('jake')) || 0;
-    var title = lines.jake.title(run.score);
-    var guys = fmt(run.guys) + (run.guys === 1 ? ' guy' : ' guys');
-    if (run.score > best) save('jake', String(run.score));
-    var who = withJake(run.over && !run.won, [
-      make('p', '', title),
-      make('p', 'small', guys.toUpperCase() + ' BOTHERED'),
-      make('p', 'small dim', run.score > best ? 'NEW BEST' : best ? 'BEST ' + fmt(best) : '')
-    ]);
-    var list = page([
-      make('p', 'center', run.won ? lines.jake.won : run.over ? lines.jake.over : 'NERVE: ' + run.dignity + ' LEFT'),
-      make('p', 'big center', fmt(run.score)),
-      who.node
-    ], [
-      ['PLAY AGAIN', jake],
-      ['SHARE', function () {
-        share('Jake stood right next to ' + guys + ' in The Urinal Game. Nobody had asked. ' +
-          fmt(run.score) + ' points. Rank: ' + title + '.', list, 1, JAKE_PAGE);
-      }],
-      ['MENU', function () { menu(2); }]
-    ], function () { menu(2); }, HASTE_MS);
-    screen.frame = who.draw;
-    audio.play('over');
+  // Whoever has not met him yet does so first.
+  function startJake() {
+    if (myBest(JAKE)) jake(); else meetJake();
   }
 
   // What he says to whoever he ends up next to.

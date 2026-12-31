@@ -143,7 +143,7 @@ test('and so does everything about Jake', () => {
   // Next to his portrait there is room for 13.
   for (const text of drawAll(L.quip)) fits(text, 4, 0, 13);
   const titles = new Set(Array.from({ length: 1001 }, (_, i) => L.title(i * 100)));
-  for (const text of titles) fits(text, 3, 0, 13);
+  for (const text of titles) fits(text, 1);
   assert.deepEqual([...titles].reverse(), [...UG.jakeLines.titles], 'a title that nobody can get');
 
   // Out loud he has the small capitals of js/lcd.js, and 11 of them fill a speech bubble.
