@@ -10,15 +10,16 @@ const CACHE = 'urinal-game';
 const PATIENCE_MS = 4000;
 const FILES = [
   './', 'config.js', 'css/style.css', 'manifest.webmanifest',
-  'js/engine.js', 'js/lcd.js', 'js/art.js', 'js/stage.js', 'js/lines.js',
-  'js/audio.js', 'js/board.js', 'js/main.js',
+  'js/engine.js', 'js/jake.js', 'js/lcd.js', 'js/jake-art.js', 'js/art.js', 'js/stage.js',
+  'js/jake-lines.js', 'js/lines.js', 'js/audio.js', 'js/board.js', 'js/main.js',
   'assets/fonts/departure-mono.woff2', 'assets/fonts/tiny5.woff2', 'assets/icon.svg'
 ];
 const HOME = new URL('./', self.location).pathname;
 
 // True when the page being opened came from the saved copy. Its scripts then do
 // too, at once: no second wait. Half a new version and half an old one takes a
-// line that goes dead right after an update, and the next visit mends it.
+// line that goes dead right after an update, and the next visit with a signal
+// mends it.
 let usingSaved = false;
 
 self.addEventListener('install', (event) => {

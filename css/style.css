@@ -196,7 +196,7 @@ button {
 .dignity svg.won { animation: pulse .5s steps(2) 3; }
 
 .stage { position: relative; overflow: hidden; }
-.stage canvas {
+.stage canvas, .jake canvas {
   display: block;
   image-rendering: crisp-edges;
   image-rendering: pixelated;
@@ -265,14 +265,12 @@ button {
 /* Menus, the way the calculator did them. */
 .panel { padding: calc(var(--px) * 3) calc(var(--px) * 4); overflow: hidden; }
 .menu { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
-.menu button {
-  display: flex;
-  align-items: center;
+.menu > * {
   flex: 0 1 max(calc(var(--px) * 16), min(44px, 6.2vh)); /* a thumb, or less where there is no room */
   min-height: calc(var(--px) * 14);
-  width: 100%;
-  text-align: left;
 }
+.menu button { display: flex; align-items: center; width: 100%; text-align: left; }
+.pair { display: flex; }
 .lcd.wide .menu {
   display: grid;
   grid-auto-flow: column;
@@ -281,6 +279,7 @@ button {
   column-gap: calc(var(--px) * 8);
 }
 .lcd.wide .menu button { min-height: max(calc(var(--px) * 16), 38px); }
+.lcd.wide .pair { display: contents; }
 .menu button::before { content: attr(data-n) ':'; margin-right: calc(var(--px) * 2); }
 .menu button b { font-weight: 400; white-space: nowrap; }
 .menu button.at::before { background: var(--ink); color: var(--paper); }
@@ -297,6 +296,12 @@ button {
 .center { text-align: center; white-space: pre-wrap; }
 .rule-list { list-style: none; padding: 0; margin: calc(var(--px) * 4) 0; }
 .rule-list li { display: flex; gap: calc(var(--px) * 4); margin-bottom: calc(var(--px) * 3); }
+/* Jake, and what there is to say about him. */
+.head { display: flex; justify-content: space-between; align-items: center; }
+.jake { display: flex; align-items: center; gap: calc(var(--px) * 4); }
+.jake canvas { flex: none; width: calc(var(--px) * 60); height: calc(var(--px) * 60); }
+.jake + p { margin-top: calc(var(--px) * 2); }
+.jake ~ .rule-list, .jake ~ .rule-list li { margin: 0; }
 .spacer { flex: 1 1 0; }
 
 .name-form { display: flex; align-items: stretch; gap: calc(var(--px) * 3); margin: calc(var(--px) * 4) 0; }

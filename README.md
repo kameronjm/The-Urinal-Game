@@ -12,6 +12,8 @@ played.
 - **Classic Six**: the six scenes of the TI-83 game, with the same answers.
 - **Rush Hour**: a new bathroom every few seconds until your dignity runs out. This is the ranked one, and quick
   answers score more. New trouble arrives as you go: The Big Guy, doors that move, urinals out of order, The Talker.
+- **Jake Mode**: the rules backwards. Jake came for the company, so make everybody as uncomfortable as you can. Three
+  polite answers and he loses his nerve. Your best stays on your device and is not on the leaderboard.
 
 | | Phone | Keyboard |
 |---|---|---|
@@ -80,13 +82,16 @@ npm test
 | | |
 |---|---|
 | `js/engine.js` | the rules, the dealer and the scoring, shared with the leaderboard |
-| `js/art.js` | every pixel in the scene |
+| `js/jake.js` | Jake Mode: the rules backwards, and a dealer to go with them |
+| `js/art.js` | every pixel in the scene, except Jake |
+| `js/jake-art.js` | Jake |
 | `js/lines.js` | the jokes, the verdicts and the venue cards |
+| `js/jake-lines.js` | Jake's jokes |
 | `js/main.js` | the screens, with their menus and rule cards |
 | `backend/server.js` | the leaderboard script |
 
 After changing `js/engine.js` or `backend/server.js`, run `npm run build` and paste the new `backend/Code.gs` into
-Apps Script.
+Apps Script. Changing `js/jake.js` needs no new script in Google, because the leaderboard has never heard of Jake.
 
 ## Credits
 

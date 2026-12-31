@@ -6,8 +6,8 @@
  * full row of them costs a few thousand pixel writes and nothing else.
  *
  * Part alphabet: '.' see-through, '_' rubs out what is underneath, '#' ink,
- * '0'-'3' shades, 'Y' the accent, any other letter is a fabric from the map
- * handed to stamp(). A fabric is a shade or a pattern (x, y) => shade.
+ * '0'-'3' shades, 'Y' and 'B' the accents, any other letter is a fabric from the
+ * map handed to stamp(). A fabric is a shade or a pattern (x, y) => shade.
  */
 (function (UG) {
   'use strict';
@@ -17,6 +17,7 @@
   var DARK = 2;
   var INK = 3;
   var YELLOW = 4;
+  var BLUE = 5;
   var NONE = 9;
 
   // Same numbers as js/engine.js.
@@ -43,7 +44,7 @@
         var px = x + (flip ? row.length - 1 - i : i);
         if (px < 0 || px >= cel.w) continue;
         var s = c === '#' ? INK : c === '_' ? NONE : c >= '0' && c <= '3' ? +c :
-          c === 'Y' ? YELLOW : map ? map[c] : undefined;
+          c === 'Y' ? YELLOW : c === 'B' ? BLUE : map ? map[c] : undefined;
         if (typeof s === 'function') s = s(px, py);
         if (s === undefined) continue;
         cel.px[py * cel.w + px] = s;
@@ -68,7 +69,7 @@
       var s = '';
       for (x = x0; x <= x1; x++) {
         var v = cel.px[y * cel.w + x];
-        s += v === NONE ? '.' : v === YELLOW ? 'Y' : v;
+        s += v === NONE ? '.' : v === YELLOW ? 'Y' : v === BLUE ? 'B' : v;
       }
       rows.push(s);
     }
@@ -1756,7 +1757,15 @@
   var PW = 41;
   var RAD = Math.PI / 180;
 
-  function makeWalk(k) {
+  // Head, trunk and what they are made of, the near and the far leg, the sleeve.
+  var WALKS = [
+    { side: YOU_SIDE, trunk: YOU_TRUNK, map: YOU, near: DARK, far: INK, sleeve: YELLOW },
+    { side: UG.jake.side, trunk: UG.jake.trunk, map: UG.jake.map, near: LIGHT, far: DARK, sleeve: BLUE }
+  ];
+
+  function makeWalk(key) { // eight steps of yours, then eight of Jake's
+    var who = WALKS[key >> 3];
+    var k = key & 7;
     var s = STEPS[k & 3];
     var near = k < 4 ? [s[0], s[1]] : [s[2], s[3]];
     var far = k < 4 ? [s[2], s[3]] : [s[0], s[1]];
@@ -1791,16 +1800,16 @@
       limb(c, ex, ey, ex + Math.sin(b * RAD) * 6, ey + Math.cos(b * RAD) * 6, 3, BLANK);
       inkOver(body, c);
       c = new Cel(PW, CH); // the sleeve melts into the shirt
-      limb(c, hipX, neck + 5, hipX + (ex - hipX) * 0.7, neck + 5 + (ey - neck - 5) * 0.7, 4, YELLOW);
-      inkOver(body, c, YELLOW);
+      limb(c, hipX, neck + 5, hipX + (ex - hipX) * 0.7, neck + 5 + (ey - neck - 5) * 0.7, 4, who.sleeve);
+      inkOver(body, c, who.sleeve);
     }
     arm(swing);
-    leg(f, INK);
-    leg(n, DARK);
-    stamp(body, YOU_TRUNK, hipX - 6, neck + 1, YOU);
+    leg(f, who.far);
+    leg(n, who.near);
+    stamp(body, who.trunk, hipX - 6, neck + 1, who.map);
     arm(-swing);
     var head = new Cel(PW, CH);
-    stamp(head, YOU_SIDE, hipX - 7, neck - 12, YOU);
+    stamp(head, who.side, hipX - 7, neck + 4 - who.side.length, who.map);
     return { body: bake(halo(body)), head: bake(halo(head)) };
   }
 
@@ -1818,6 +1827,50 @@
     var sink = mood === 'shame' ? 4 : mood === 'urgent' ? 2 : 1;
     stamp(head, rows, 10, neck + 1 - rows.length + sink, YOU);
     return { body: bake(halo(body)), head: bake(halo(head)), over: mood === 'relief' };
+  }
+
+  // -------------------------------------------------------------------- Jake
+  // The only one in here who faces the room. js/jake-art.js has his parts.
+
+  var GRIN = 0, BLINK = 1, WAVE = 2, STRAIN = 4, SAD = 5, CHAT = 6, ALONE = 8;
+  var FACE = [null, 'blink', null, null, 'strain', 'sad'];
+
+  function makeJake(pose) {
+    var J = UG.jake;
+    var body = new Cel(PW, CH);
+    var head = new Cel(PW, CH);
+    var legs = pose === STRAIN ? YOU_CROSS : stretch(LEGS.trousers, 13, -1);
+    var hip = CH - legs.length;
+    var neck = hip - 17;
+    stamp(body, legs, 10, hip, J.map);
+    stamp(body, pose < CHAT ? J.top : TOPS.sleeves, 10, neck, J.map);
+    if (pose === WAVE || pose === WAVE + 1) stamp(body, J.wave[pose - WAVE], 23, neck - 12, J.map);
+    var rows = pose < CHAT ? J.front : pose < ALONE ? J.chat[pose - CHAT] : J.back;
+    var x = pose < CHAT || pose === ALONE ? 10 : 12;
+    var top = neck + 2 - rows.length + (pose === ALONE ? 4 : 0);
+    stamp(head, rows, x, top, J.map);
+    (J.faces[FACE[pose]] || []).forEach(function (part) { stamp(head, part[0], x + part[1], top + part[2], J.map); });
+    return { body: bake(halo(body)), head: bake(halo(head)), over: pose !== ALONE };
+  }
+
+  // Waves hello to a room full of backs.
+  function jakePose(state, t) {
+    if (state.step) return state.mood === 'shame' ? ALONE : CHAT + (Math.floor(t / 130) % 5 === 2 ? 0 : 1);
+    if (state.mood === 'urgent') return STRAIN;
+    if (state.mood === 'shame') return SAD;
+    var beat = t % 5200;
+    if (beat > 700 && beat < 2300) return WAVE + (Math.floor(beat / 200) & 1);
+    return beat % 2600 < 130 ? BLINK : GRIN;
+  }
+
+  // His portrait: still sad, or else hardly ever quiet. 0 is a picture that does not move.
+  function drawPortrait(lcd, sad, t) {
+    var J = UG.jake;
+    var beat = t % 5200;
+    var look = sad ? 'sad' : beat > 5060 || (beat > 2700 && beat < 2840) ? 'blink' :
+      t && beat < 1700 && Math.floor(beat / 130) % 5 !== 2 ? 'talk' : '';
+    lcd.sprite(J.portrait, 0, 0);
+    (J.looks[look] || []).forEach(function (part) { lcd.sprite(part[0], part[1], part[2]); });
   }
 
   // ------------------------------------------------------------- the plumbing
@@ -2660,15 +2713,15 @@
   }
   var FLIP = { flip: true };
 
-  function bubble(lcd, L, c, y, right) {
-    var str = c.w >= 23 ? 'BLA BLA' : 'BLA';
+  // Something said out loud: the box around cx, the tail at tx.
+  function bubble(lcd, str, cx, tx, y, right) {
     var w = str.length * 4 + 4;
-    var x = Math.max(1, Math.min(L.w - w - 1, c.cx - (w >> 1) + (right ? 3 : -2)));
+    var x = Math.max(1, Math.min(lcd.w - w - 1, cx - (w >> 1)));
     lcd.rect(x + 1, y, w - 2, 10, INK);
     lcd.rect(x, y + 1, w, 8, INK);
     lcd.rect(x + 1, y + 1, w - 2, 8, BLANK);
     lcd.text(str, x + 2 + ((w - 4 - str.length * 4 + 1) >> 1), y + 2, INK);
-    lcd.sprite(TAIL, c.cx + (right ? 8 : -12), y + 9, right ? null : FLIP);
+    lcd.sprite(TAIL, tx, y + 9, right ? null : FLIP);
   }
   var TAIL = ['30003', '.3003', '..303', '...3.'];
 
@@ -2679,8 +2732,13 @@
   var walkers = new Wardrobe(makeWalk);
   var standers = new Wardrobe(function (key) { return makeStand(MOODS[key]); });
   var MOODS = ['calm', 'urgent', 'relief', 'shame'];
+  var jakes = new Wardrobe(makeJake);
 
-  function drawGuy(lcd, L, i, kind, look, t) {
+  /*
+   * `jake` says on which side of him Jake has turned up: 1 right, -1 left, and
+   * `since` how many ms ago. 0 is a picture that does not move.
+   */
+  function drawGuy(lcd, L, i, kind, look, t, jake, since) {
     var c = L.cols[i];
     var y = L.feetY - CH;
     var s;
@@ -2689,11 +2747,11 @@
       s = talkers.get(look);
       shadow(lcd, c.cx, L.feetY, 9);
       // Talks to whoever is there; the ends of the row only have one side.
-      var right = i === 0 || (i < L.n - 1 && ((Math.floor(t / 3600) + look) & 1) === 0);
+      var right = jake ? jake > 0 : i === 0 || (i < L.n - 1 && ((Math.floor(t / 3600) + look) & 1) === 0);
       var draw = right ? put : putFlipped;
       draw(lcd, s.arms[Math.floor(t / 900) & 1], c.cx - s.mid, y, s.mid);
       draw(lcd, s.heads[Math.floor(t / 130) % 5 === 2 ? 0 : 1], c.cx - s.mid, y, s.mid);
-      bubble(lcd, L, c, L.feetY - 58, right);
+      bubble(lcd, c.w >= 23 ? 'BLA BLA' : 'BLA', c.cx + (right ? 3 : -2), c.cx + (right ? 8 : -12), L.feetY - 58, right);
       return;
     }
     // Everybody else keeps still, bar a glance sideways or a slow nod.
@@ -2706,11 +2764,65 @@
     } else s = regulars.get(look);
     var x = keepIn(L, s.body, c.cx - s.mid);
     shadow(lcd, x + s.mid, L.feetY, kind === BIG ? 14 : 9);
+    if (jake) { cringe(lcd, L, s, x, y, kind === BIG, jake, since || 0); return; }
     if (!s.over) put(lcd, s.head, x + dx, y + dy);
     put(lcd, s.body, x, y);
     if (s.over) put(lcd, s.head, x + dx, y + dy);
   }
 
+  // We only see his back, so all of him has to say it: he goes stiff, then he
+  // pulls his head in, leans away as far as the wall lets him, and sweats.
+  function cringe(lcd, L, s, x, y, big, jake, t) {
+    var left = x + Math.min(s.body.x, s.head.x);
+    var right = L.w - x - Math.max(s.body.x + s.body.rows[0].length, s.head.x + s.head.rows[0].length);
+    var room = Math.max(0, Math.min(8, jake > 0 ? left : right));
+    var gone = t ? Math.max(0, Math.min(1, (t - 300) / 120)) : 1;
+    var by = -jake * room * gone;
+    if (t && (t < 300 || big) && Math.floor(t / 45) & 1) x += jake; // the shakes
+    var dy = gone ? room < 5 ? 5 : 4 : 1; // no room: then down
+    tilt(lcd, s.head, x, y + dy, by);
+    tilt(lcd, s.body, x, y, by);
+    var cx = x + s.mid + Math.round(by);
+    var top = y + s.head.y + dy;
+    if (gone) sweat(lcd, L, cx, top + 4, big ? 11 : 7, jake, t, big ? 6 : 3);
+    if (t < 800) lcd.sprite(HELP, cx - 4, Math.max(25, top - 13) - (t && t < 60 ? 3 : 0)); // clear of the banner
+  }
+
+  // Lean on his heels: the higher up, the further over.
+  function tilt(lcd, s, x, y, by) {
+    s.rows.forEach(function (row, j) {
+      lcd.sprite([row], x + s.x + Math.round(by * (CH - s.y - j) / CH), y + s.y + j);
+    });
+  }
+
+  // Fat drops in an arc of three, on the side that Jake is not on.
+  function sweat(lcd, L, cx, y, half, jake, t, n) {
+    for (var k = 0; k < n; k++) {
+      var low = k > 2;
+      var d = (Math.floor(t / 45) + k * 6 + (low ? 3 : 0)) % 18;
+      var x = jake > 0 ? cx - half - d - 7 : cx + half + d;
+      lcd.sprite(SPLASH, Math.max(0, Math.min(L.w - 7, x)), y + Math.round((d - 4) * (d - 4) / 5) + (low ? 15 : 0), jake > 0 ? FLIP : null);
+    }
+  }
+
+  var SPLASH = ['....000', '...0030', '..00330', '.003330', '0033330', '0303330', '0300330', '0033300', '.00000.'];
+  var HELP = [
+    '000000000',
+    '033333330',
+    '033333330',
+    '033333330',
+    '033333330',
+    '003333300',
+    '.0333330.',
+    '.0333330.',
+    '.0033300.',
+    '.0033300.',
+    '.0000000.',
+    '.0333330.',
+    '.0333330.',
+    '.0333330.',
+    '.0000000.'
+  ];
   var DROP = ['...3', '..33', '.303', '3003', '3003', '.33.'];
   var NOTE = ['..33333', '..33333', '..3...3', '..3...3', '333.333', '333.333'];
   var CLOUD = [
@@ -2722,10 +2834,17 @@
     '.333333333333.'
   ];
 
+  /*
+   * You, or Jake if `state` says so. He leans over to the guy on side -1 or 1;
+   * 2 is one on either side, and he takes turns. `since` is for how long.
+   */
   function drawPlayer(lcd, cx, feetY, state) {
     var t = state.t || 0;
     var mood = state.mood || 'calm';
+    var side = !state.step ? 0 : state.side === 2 ? (Math.floor(state.since / 1400) & 1 ? -1 : 1) : state.side;
     cx = Math.round(cx);
+    var column = cx;
+    if (state.jake && side && state.side !== 2 && mood !== 'shame') cx += side * 3;
     feetY = Math.round(feetY);
     var x = cx - 20;
     var y = feetY - CH;
@@ -2734,10 +2853,18 @@
     shadow(lcd, cx, feetY, 9);
     if (state.walking) {
       var k = Math.floor(t / (mood === 'urgent' ? 42 : 55)) & 7;
-      s = walkers.get(k);
+      s = walkers.get(k + (state.jake ? 8 : 0));
       if (mood === 'shame') headY += 2;
       if (state.dir < 0) { putFlipped(lcd, s.body, x, y, 20); putFlipped(lcd, s.head, x, headY, 20); }
       else { put(lcd, s.body, x, y); put(lcd, s.head, x, headY); }
+    } else if (state.jake) {
+      s = jakes.get(jakePose(state, t));
+      if (mood === 'urgent') x += Math.floor(t / 90) & 1;
+      if (!s.over) put(lcd, s.head, x, y);
+      put(lcd, s.body, x, y);
+      if (s.over && side < 0) putFlipped(lcd, s.head, x - 2, y, 20);
+      else if (s.over) put(lcd, s.head, x + (side > 0 ? 2 : 0), y);
+      if (state.words && side) bubble(lcd, state.words, column, cx + (side > 0 ? 1 : -5), feetY - 78, side > 0);
     } else {
       s = standers.get(Math.max(0, MOODS.indexOf(mood)));
       var glance = Math.floor(t / 450) % 9; // up the row, down the row
@@ -2752,7 +2879,7 @@
       var d = Math.floor(t / 160) % 3;
       lcd.sprite(DROP, cx - 14 - d, top + d * 2, FLIP);
       lcd.sprite(DROP, cx + 11 + d, top - 1 + d * 2);
-    } else if (mood === 'relief') {
+    } else if (mood === 'relief' && !state.jake) {
       var up = Math.floor(t / 80) % 16;
       lcd.sprite(NOTE, cx + 8 + (up >> 2 & 1), top + 6 - up);
     } else if (mood === 'shame') { // his own weather
@@ -2770,6 +2897,7 @@
     drawUrinal: drawUrinal,
     drawGuy: drawGuy,
     drawPlayer: drawPlayer,
+    drawPortrait: drawPortrait,
     drawTitle: drawTitle,
     titleHeight: titleHeight
   };
