@@ -214,5 +214,5 @@ test('a run that was cut off can be picked up where it was', () => {
     [1, [null]], [1, [[0]]], [1, [[99, 700]]], [1, [[0, 1e9]]], [1, [[0, 1.5]]]]) {
     assert.equal(J.replay(seed, moves), null);
   }
-  assert.notEqual(typeof J.VERSION, 'number', 'an old page must not take it for Rush Hour');
+  assert.ok(J.VERSION > E.VERSION, 'a script or a page from before Jake must not take it for Rush Hour');
 });

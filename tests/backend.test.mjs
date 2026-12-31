@@ -8,7 +8,9 @@ import { createRequire } from 'node:module';
 import { CODE, build, read } from '../tools/build-backend.mjs';
 import { fakeGoogle, playRun } from '../tools/dev-server.mjs';
 
-const Engine = createRequire(import.meta.url)('../js/engine.js');
+const require = createRequire(import.meta.url);
+const Engine = require('../js/engine.js');
+const JakeEngine = require('../js/jake.js');
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
 const HEADERS = ['When', 'Name', 'Score', 'Scenes', 'Best streak', 'Player', 'Run', 'Hide'];
@@ -19,19 +21,24 @@ const tagOf = (pid) => createHash('sha256').update(pid).digest('hex').slice(0, 1
 
 // A run without mistakes. More scenes, more points.
 const run = (scenes, seed = scenes) => playRun(seed, { scenes });
+const jakeRun = (scenes, seed = scenes) => playRun(seed, { scenes, rules: JakeEngine });
 
 // What the page posts for a run, with anything in it changed.
 const entry = ({ seed, moves, score }, name = 'ANN', changes = {}) => (
   { v: Engine.VERSION, pid: pidOf(name), name, seed, moves, score, ...changes }
 );
+const jakeEntry = (played, name, changes) => entry(played, name, { v: JakeEngine.VERSION, game: 'jake', ...changes });
 
 const names = (rows) => rows.map((row) => row.name);
-const scoreLines = (google) => google.sheet().values().slice(1);
+const linesOf = (google, tab) => google.sheet(tab).values().slice(1);
+const scoreLines = (google) => linesOf(google, 'Scores');
+const tabs = (google) => google.book.sheets.map((sheet) => sheet.name);
+const NOBODY_YET = { all: [], week: [], players: 0 };
 
 // ------------------------------------------------------------------ Code.gs
 
 test('Code.gs is up to date', () => {
-  assert.ok(read(CODE) === build(), 'engine.js or server.js has changed since. Run "npm run build".');
+  assert.ok(read(CODE) === build(), 'engine.js, jake.js or server.js has changed since. Run "npm run build".');
 });
 
 test('Code.gs asks Google for its own Sheet and nothing more', () => {
@@ -50,10 +57,15 @@ test('pasting it twice does no harm', () => {
 
 test('the first visitor finds an empty board, and the owner a Sheet that is ready', () => {
   const google = fakeGoogle();
-  assert.deepEqual(google.get(), { ok: true, v: Engine.VERSION, all: [], week: [], players: 0 });
-  assert.deepEqual(google.sheet().values(), [HEADERS]);
-  assert.equal(google.sheet().frozen, 1);
-  assert.match(google.sheet().lines[500][WHEN - 1].format, /yyyy/);
+  assert.deepEqual(google.get(), {
+    ok: true, v: Engine.VERSION, ...NOBODY_YET, jake: { v: JakeEngine.VERSION, ...NOBODY_YET }
+  });
+  assert.deepEqual(tabs(google), ['Scores', 'Jake Mode', 'Sheet1']);
+  for (const tab of ['Scores', 'Jake Mode']) {
+    assert.deepEqual(google.sheet(tab).values(), [HEADERS]);
+    assert.equal(google.sheet(tab).frozen, 1);
+    assert.match(google.sheet(tab).lines[500][WHEN - 1].format, /yyyy/);
+  }
 });
 
 test('a posted run lands in the Sheet and on both boards', () => {
@@ -68,14 +80,19 @@ test('a posted run lands in the Sheet and on both boards', () => {
   assert.deepEqual([name, points, answered, streak, player, hide], ['ANN', score, scenes, bestStreak, tag, '']);
   assert.deepEqual(JSON.parse(stored), { seed, moves });
 
+  // A page from before Jake reads all but the last of these.
   const row = { name: 'ANN', score, scenes, streak: bestStreak, at: when.getTime(), tag };
-  assert.deepEqual(google.get(), { ok: true, v: Engine.VERSION, all: [row], week: [row], players: 1 });
+  assert.deepEqual(google.get(), {
+    ok: true, v: Engine.VERSION, all: [row], week: [row], players: 1, jake: { v: JakeEngine.VERSION, ...NOBODY_YET }
+  });
 });
 
 test('the longest run there is fits', () => {
-  const played = playRun(1, { scenes: Infinity, ms: Infinity });
-  assert.equal(played.scenes, Engine.MAX_SCENES);
-  assert.equal(fakeGoogle().post(entry(played)).score, played.score);
+  const longest = { scenes: Infinity, ms: Infinity };
+  const played = [playRun(1, longest), playRun(1, { ...longest, rules: JakeEngine })];
+  for (const { scenes } of played) assert.equal(scenes, Engine.MAX_SCENES);
+  assert.equal(fakeGoogle().post(entry(played[0])).score, played[0].score);
+  assert.equal(fakeGoogle().post(jakeEntry(played[1])).score, played[1].score);
 });
 
 test('a player is known by the start of a SHA-256, and the secret behind it stays secret', () => {
@@ -160,6 +177,101 @@ test('the same run again is not a second score', () => {
   for (const seed of [123, 12, 23, 1]) assert.equal(google.post(entry(run(2, seed))).duplicate, undefined, `seed ${seed}`);
 });
 
+// --------------------------------------------------------------- jake mode
+
+test('Jake has a tab and a board of his own', () => {
+  const google = fakeGoogle();
+  google.post(entry(run(9), 'ANN'));
+  google.post(entry(run(4), 'BOB'));
+  const played = playRun(7, { scenes: 12, slip: 6, rules: JakeEngine });
+  const { seed, moves, score, scenes, bestStreak } = played;
+  assert.deepEqual(google.post(jakeEntry(played, 'BOB')), { ok: true, score, rank: 1, players: 1, best: score });
+  assert.equal(google.post(jakeEntry(jakeRun(3), 'CAT')).rank, 2);
+
+  assert.deepEqual(scoreLines(google).map((line) => line[NAME - 1]), ['ANN', 'BOB']);
+  const [[when, name, points, answered, streak, player, stored, hide], second] = linesOf(google, 'Jake Mode');
+  assert.deepEqual([name, points, answered, streak, player, hide], ['BOB', score, scenes, bestStreak, tagOf(pidOf('BOB')), '']);
+  assert.deepEqual(JSON.parse(stored), { seed, moves });
+  assert.equal(second[NAME - 1], 'CAT');
+
+  const { v, all, players, jake } = google.get();
+  assert.deepEqual([v, names(all), players], [Engine.VERSION, ['ANN', 'BOB'], 2]);
+  assert.deepEqual([jake.v, names(jake.all), names(jake.week), jake.players], [JakeEngine.VERSION, ['BOB', 'CAT'], ['BOB', 'CAT'], 2]);
+  assert.deepEqual(jake.all[0], { name: 'BOB', score, scenes, streak: bestStreak, at: when.getTime(), tag: tagOf(pidOf('BOB')) });
+});
+
+test('polite manners are worth nothing to Jake, and his are worth nothing elsewhere', () => {
+  const google = fakeGoogle();
+  const [polite, rude] = [run(6), jakeRun(6)];
+  for (const sent of [jakeEntry(polite), entry(rude), jakeEntry(rude, 'ANN', { score: rude.score + 1 }),
+    jakeEntry(rude, 'ANN', { moves: rude.moves.map(([choice]) => [choice, 1]) }), jakeEntry({ ...rude, moves: [] })]) {
+    assert.deepEqual(google.post(sent), { ok: false, error: 'invalid' });
+  }
+  assert.deepEqual(tabs(google), ['Sheet1'], 'the Sheet was not even opened');
+  // Two versions that each belong to the other game.
+  assert.deepEqual(google.post(jakeEntry(rude, 'ANN', { v: Engine.VERSION })), { ok: false, error: 'version', v: JakeEngine.VERSION });
+  assert.deepEqual(google.post(entry(polite, 'ANN', { v: JakeEngine.VERSION })), { ok: false, error: 'version', v: Engine.VERSION });
+});
+
+test('the same bathrooms count once in each game', () => {
+  const google = fakeGoogle();
+  for (const duplicate of [undefined, true]) {
+    assert.equal(google.post(entry(run(5))).duplicate, duplicate);
+    assert.equal(google.post(jakeEntry(jakeRun(5))).duplicate, duplicate);
+  }
+  assert.deepEqual([scoreLines(google).length, linesOf(google, 'Jake Mode').length], [1, 1]);
+});
+
+test('names have to be decent here, too, and a flood is a flood', () => {
+  const google = fakeGoogle();
+  google.ahead = MINUTE - (Date.now() % MINUTE); // a fresh minute
+  assert.deepEqual(google.post(jakeEntry(jakeRun(3), 'ANN', { name: rot13('FUVG') })), { ok: false, error: 'name' });
+  let taken = 0;
+  while (google.post((taken % 2 ? jakeEntry : entry)((taken % 2 ? jakeRun : run)(1, taken), `P${taken}`)).ok) taken++;
+  assert.ok(taken >= 30 && taken <= 120, `${taken} in a minute`);
+});
+
+test('a Sheet from before Jake gets his tab, and keeps what it has', () => {
+  const google = threeScores();
+  google.sheet().name = 'Leaderboard';
+  const before = google.sheet('Leaderboard').values();
+  google.ahead += MINUTE;
+  assert.deepEqual(tabs(google), ['Leaderboard', 'Sheet1'], 'nobody has asked for Jake yet');
+  const { all, jake } = google.get();
+  assert.deepEqual([names(all), jake.all], [['ANN', 'BOB', 'CAT'], []]);
+  assert.deepEqual(tabs(google), ['Leaderboard', 'Jake Mode', 'Sheet1']);
+  assert.deepEqual(google.sheet('Leaderboard').values(), before);
+});
+
+test('the owner can do with his tab whatever they like', () => {
+  const google = threeScores();
+  for (const [name, scenes] of [['DAN', 9], ['EVE', 5], ['FAY', 3]]) google.post(jakeEntry(jakeRun(scenes), name));
+  const jakes = () => { google.ahead += MINUTE; return names(google.get().jake.all).join(); };
+  google.sheet('Jake Mode').type(3, HIDE, 'x');
+  assert.equal(jakes(), 'DAN,FAY');
+  google.sheet('Jake Mode').name = 'That guy';
+  assert.equal(jakes(), 'DAN,FAY');
+  assert.equal(google.post(jakeEntry(jakeRun(4), 'GUS')).rank, 2);
+  assert.equal(jakes(), 'DAN,GUS,FAY');
+  google.book.sheets.reverse();
+  assert.equal(jakes(), 'DAN,GUS,FAY');
+  google.book.sheets = google.book.sheets.filter((sheet) => sheet.name !== 'That guy');
+  assert.equal(jakes(), '');
+  assert.deepEqual(names(google.get().all), ['ANN', 'BOB', 'CAT']);
+  assert.deepEqual(scoreLines(google).map((line) => line[NAME - 1]), ['ANN', 'BOB', 'CAT']);
+});
+
+test('a tab the owner made by hand will do, whatever its capitals', () => {
+  for (const name of ['Jake Mode', 'JAKE MODE']) {
+    const google = threeScores();
+    google.sheet('Sheet1').name = name;
+    google.ahead += MINUTE;
+    assert.equal(google.get().players, 3);
+    assert.equal(google.post(jakeEntry(jakeRun(5), 'DAN')).rank, 1);
+    assert.deepEqual([tabs(google), linesOf(google, name).length], [['Scores', name], 1]);
+  }
+});
+
 // ------------------------------------------------------------ hostile input
 
 test('nothing but a real run gets in', () => {
@@ -177,6 +289,7 @@ test('nothing but a real run gets in', () => {
       moves.map(([choice, ms]) => [choice, ms, 'hello'])],
     score: [undefined, null, 0, -score, score + 1, score - 1, score * 10, String(score), [score], {}]
   };
+  const games = [null, 0, '', 'rush', 'Jake', 'constructor', '__proto__', ['jake'], {}];
   for (const [field, values] of Object.entries(wrong)) {
     for (const value of values) {
       const answer = google.post(entry(played, 'ANN', { [field]: value }));
@@ -185,6 +298,9 @@ test('nothing but a real run gets in', () => {
   }
   assert.equal(google.sheet(), undefined, 'the Sheet was not even opened');
   assert.equal(google.properties.size, 0, 'and nothing went wrong inside');
+  // Whatever else it is called, it is Rush Hour.
+  for (const game of games) assert.equal(google.post(entry(played, 'ANN', { game })).score, score);
+  assert.deepEqual([scoreLines(google).length, google.sheet('Jake Mode')], [1, undefined]);
 });
 
 test('nonsense gets an answer, never an error page', () => {
@@ -406,6 +522,7 @@ test('the Sheet is read once a minute at most, and a new score shows at once', (
 
 test('when the lock cannot be had, the answer is busy and nothing is written', () => {
   const google = threeScores();
+  google.get();
   google.jammed = true;
   assert.deepEqual(google.post(entry(run(12), 'DAN')), { ok: false, error: 'busy' });
   assert.equal(google.get().players, 3, 'the cached board does not need the lock');

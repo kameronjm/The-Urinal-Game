@@ -4,7 +4,8 @@
  * One file, three users: the browser, the tests, and the Google Apps Script
  * leaderboard (tools/build-backend.mjs pastes it into backend/Code.gs). The
  * leaderboard replays every run with this same code, so a posted score is
- * always worked out by the server and never taken on trust.
+ * always worked out by the server and never taken on trust. Jake Mode
+ * (js/jake.js) is built on top of it and gets the same treatment.
  *
  * Integer maths only. Every device has to deal the same scenes from the same
  * seed, and Math.pow and friends are allowed to differ between engines.
@@ -374,12 +375,14 @@ var UrinalEngine = (function () {
   /*
    * Replay a finished run from its seed and its moves ([choice, ms] pairs).
    * Returns the run, or null if the moves could not have come from the game.
+   * `game` is for Jake (js/jake.js), who deals and marks in his own way.
    */
-  function replay(seed, moves) {
+  function replay(seed, moves, game) {
     if (!isInt(seed, 0, 4294967295)) return null;
     if (!Array.isArray(moves) || !moves.length || moves.length > MAX_SCENES) return null;
-    var deck = createDeck(seed);
-    var run = createRun();
+    var rules = game || { createDeck: createDeck, createRun: createRun, step: step };
+    var deck = rules.createDeck(seed);
+    var run = rules.createRun();
     for (var i = 0; i < moves.length; i++) {
       if (run.over) return null;
       var scene = deck.next();
@@ -388,7 +391,7 @@ var UrinalEngine = (function () {
       if (!isInt(move[0], TIMEOUT, scene.slots.length)) return null;
       if (!isInt(move[1], MIN_MS, scene.limit)) return null;
       if (move[0] === TIMEOUT && move[1] !== scene.limit) return null;
-      step(run, scene, move[0], move[1]);
+      rules.step(run, scene, move[0], move[1]);
     }
     return run;
   }

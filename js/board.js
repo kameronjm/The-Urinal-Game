@@ -9,8 +9,11 @@
 (function (UG) {
   'use strict';
 
-  var VERSION = window.UrinalEngine.VERSION;
-  var KEPT = 20;             // runs on the local list
+  // The ranked games, by the name that goes with a run. Rush Hour was the only
+  // one for a while, so its runs come without.
+  var RULES = { '': window.UrinalEngine, jake: window.JakeEngine };
+
+  var KEPT = 20;             // runs on a local list
   var PATIENCE_MS = 20000;   // for a script that has to wake up first
   var AGAIN_MS = 1000;       // a dropped connection gets one more try after this
   var RETRY_MS = 60000;      // and whatever is still waiting then, every minute
@@ -91,10 +94,12 @@
 
   // ------------------------------------------------------------ this device
 
-  function local() { return loadRuns('local'); }
+  function localKey(game) { return game ? 'local-' + game : 'local'; }
+
+  function local(game) { return loadRuns(localKey(game)); }
 
   function addLocal(run) {
-    var runs = local();
+    var runs = local(run.game);
     var before = runs.find(function (r) { return r.seed === run.seed; });
     if (before && before.score > run.score) return; // finished in another tab as well
     runs = runs.filter(function (r) { return r !== before; });
@@ -103,7 +108,15 @@
       bestStreak: run.bestStreak, level: run.level, at: before ? before.at : Date.now()
     });
     runs.sort(function (a, b) { return b.score - a.score || a.at - b.at; });
-    save('local', runs.slice(0, KEPT));
+    save(localKey(run.game), runs.slice(0, KEPT));
+  }
+
+  // Jake's best from before he was ranked was a number and nothing else. It is in
+  // this file because an old copy of it would put him on Rush Hour's list.
+  var best = Number(load('jake'));
+  if (best) {
+    addLocal({ game: 'jake', name: name(), seed: -1, score: best });
+    if (!(localKey('jake') in unsaved)) save('jake', '');
   }
 
   // ---------------------------------------------------------------- network
@@ -137,61 +150,76 @@
 
   // ------------------------------------------------------------------ queue
 
+  // One for each game. A tab from before Jake was ranked sends what is in Rush
+  // Hour's, and crosses off whatever the script of that time does not know.
+  function queueKey(game) { return game ? 'queue-' + game : 'queue'; }
+
   // The queue without this run. The seed says which run is which.
   function others(entry) {
-    return loadRuns('queue').filter(function (e) { return e.seed !== entry.seed; });
+    return loadRuns(queueKey(entry.game)).filter(function (e) { return e.seed !== entry.seed; });
   }
 
-  var sending = {}; // by seed, so that nothing is sent twice at the same time
+  var sending = {}; // by game and seed, so that nothing is sent twice at the same time
   var retry = 0;
 
   // Never rejects. An unanswered run ends up at the back of the queue, so that
   // one the script chokes on cannot hold up the rest.
   function send(entry) {
-    var seed = entry.seed;
-    if (sending[seed]) return sending[seed];
-    save('queue', others(entry).concat(entry));
-    sending[seed] = request(JSON.stringify(Object.assign({ pid: pid() }, entry))).then(function (answer) {
-      if (!answer.ok && (FINAL.indexOf(answer.error) < 0 || answer.v < VERSION)) throw new Error(answer.error);
-      save('queue', others(entry));
+    var id = (entry.game || '') + entry.seed;
+    var behind = false; // the script, that is
+    if (sending[id]) return sending[id];
+    save(queueKey(entry.game), others(entry).concat(entry));
+    sending[id] = request(JSON.stringify(Object.assign({ pid: pid() }, entry))).then(function (answer) {
+      behind = answer.error === 'version' && answer.v < entry.v;
+      if (!answer.ok && (behind || FINAL.indexOf(answer.error) < 0)) throw new Error(answer.error);
+      save(queueKey(entry.game), others(entry));
       return answer.ok
         ? { state: 'ok', rank: answer.rank, players: answer.players, best: answer.best }
         : { state: 'rejected', error: answer.error };
     }).catch(function () {
       clearTimeout(retry);
       retry = setTimeout(flush, RETRY_MS);
-      return { state: 'queued' };
+      return { state: 'queued', behind: behind };
     }).then(function (result) {
-      delete sending[seed];
+      delete sending[id];
       return result;
     });
-    return sending[seed];
+    return sending[id];
   }
 
   function submit(run) {
     if (!url) return Promise.resolve({ state: 'rejected', error: 'offline' });
-    return send({ v: VERSION, name: cleanName(run.name), seed: run.seed, moves: run.moves, score: run.score });
+    return send({
+      game: run.game, v: RULES[run.game || ''].VERSION,
+      name: cleanName(run.name), seed: run.seed, moves: run.moves, score: run.score
+    });
   }
 
-  function sendNext() {
-    var entry = loadRuns('queue')[0];
+  function sendNext(game) {
+    var entry = loadRuns(queueKey(game))[0];
     if (!url || !entry) return Promise.resolve();
     return send(entry).then(function (result) {
-      if (result.state !== 'queued') return sendNext();
+      if (result.state !== 'queued') return sendNext(game);
     });
   }
 
   var flushing = null;
 
   function flush() {
-    if (!flushing) flushing = sendNext().then(function () { flushing = null; });
+    if (!flushing) {
+      flushing = Promise.all(Object.keys(RULES).map(function (game) { return sendNext(game); }))
+        .then(function () { flushing = null; });
+    }
     return flushing;
   }
 
   // ------------------------------------------------------------------ board
 
-  function cached() {
-    var board = load('board');
+  // A game's part of what the script sends. Rush Hour's is the outside of it.
+  function partOf(whole, game) { return game && whole ? whole[game] : whole; }
+
+  function cached(game) {
+    var board = partOf(load('board'), game);
     return board && Array.isArray(board.all) && Array.isArray(board.week) ? board : null;
   }
 
@@ -203,16 +231,21 @@
       var answer = results[0];
       var mine = results[1];
       if (!answer.ok) throw new Error(answer.error);
-      if (answer.v !== VERSION) {
-        console.warn('The leaderboard plays by version ' + answer.v + ' of the rules and this page by version ' +
-          VERSION + ', so it will refuse new scores. Deploy the latest backend/Code.gs.');
-      }
+      Object.keys(RULES).forEach(function (game) {
+        var theirs = partOf(answer, game);
+        if (theirs && theirs.v === RULES[game].VERSION) return;
+        console.warn('The leaderboard has ' + (theirs ? 'version ' + theirs.v : 'no version') + ' of the rules for ' +
+          (game ? 'Jake Mode' : 'Rush Hour') + ' and this page has version ' + RULES[game].VERSION +
+          ', so new scores will not get in. Deploy the latest backend/Code.gs.');
+      });
       var ranked = function (row, i) {
         return Object.assign({}, row, { rank: i + 1, me: Boolean(mine) && row.tag === mine });
       };
-      var board = {
-        all: answer.all.map(ranked), week: answer.week.map(ranked), players: answer.players, at: Date.now()
+      var tidy = function (board) {
+        return { all: board.all.map(ranked), week: board.week.map(ranked), players: board.players };
       };
+      var board = Object.assign(tidy(answer), { at: Date.now() });
+      if (answer.jake) board.jake = tidy(answer.jake); // an older script does not have him
       save('board', board);
       return board;
     });

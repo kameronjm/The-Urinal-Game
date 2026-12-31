@@ -1,16 +1,20 @@
 /*
  * The leaderboard: a Google Sheet behind a small web app.
  *
- * tools/build-backend.mjs joins js/engine.js and this file into Code.gs, which
- * is what gets pasted into Apps Script.
+ * tools/build-backend.mjs joins js/engine.js, js/jake.js and this file into
+ * Code.gs, which is what gets pasted into Apps Script.
  *
  * A browser can send anything, so nothing it says is taken on trust. A run
  * arrives as a seed and a list of moves, is played again here by the game's own
  * rules, and the score that goes in the Sheet is the one that comes out.
  */
 
+// The two games that are ranked, each with a tab of its own: what it is called,
+// where it goes, and where its ID is kept in case the owner renames it.
 // var, so that a second pasted copy replaces the first instead of refusing to load.
-var TAB = 'Scores';
+var RUSH = { rules: UrinalEngine, tab: 'Scores', place: 0, id: 'TAB_ID' };
+var JAKE = { rules: JakeEngine, tab: 'Jake Mode', place: 1, id: 'TAB_ID_JAKE' };
+
 var HEADERS = ['When', 'Name', 'Score', 'Scenes', 'Best streak', 'Player', 'Run', 'Hide'];
 var RUN = HEADERS.indexOf('Run') + 1;
 var HIDE = HEADERS.indexOf('Hide') + 1;
@@ -25,10 +29,17 @@ var MAX_BODY = 1000 + 40 * UrinalEngine.MAX_SCENES; // roomy enough for the long
 // ---------------------------------------------------------------- web app
 
 function doGet() {
-  return reply_(() => cachedBoard_() || locked_(() => {
-    // Whoever had the lock before us has probably just done the work.
-    return cachedBoard_() || publish_(readScores_(sheet_()).rows);
-  }));
+  // Whoever had the lock before us has probably just done the work, so look again.
+  const fresh = (game) => cachedBoard_(game) || publish_(game, readScores_(sheet_(game)).rows);
+  return reply_(() => boards_(cachedBoard_) || locked_(() => boards_(fresh)));
+}
+
+// What GET sends, or nothing if either is missing. Jake's board sits inside the
+// other one, where a page from before Jake does not look.
+function boards_(boardOf) {
+  const rush = boardOf(RUSH);
+  const jake = rush && boardOf(JAKE);
+  return jake && Object.assign({ ok: true }, rush, { jake: jake });
 }
 
 function doPost(e) {
@@ -42,8 +53,7 @@ function doPost(e) {
 function reply_(work) {
   let text;
   try {
-    const answer = work();
-    text = typeof answer === 'string' ? answer : JSON.stringify(answer);
+    text = JSON.stringify(work());
   } catch (err) {
     rememberError_(err);
     text = JSON.stringify(refuse_('server'));
@@ -82,17 +92,18 @@ function locked_(work) {
 function submit_(e) {
   const sent = parse_(e);
   if (!sent) return refuse_('invalid');
+  const game = sent.game === 'jake' ? JAKE : RUSH; // which goes without saying
   // With ours in the answer the page can tell which of us is behind.
-  if (sent.v !== UrinalEngine.VERSION) return Object.assign(refuse_('version'), { v: UrinalEngine.VERSION });
+  if (sent.v !== game.rules.VERSION) return Object.assign(refuse_('version'), { v: game.rules.VERSION });
   const name = cleanName_(sent.name) || 'ANON';
   if (isRude_(name)) return refuse_('name');
-  const run = UrinalEngine.replay(sent.seed, sent.moves);
+  const run = game.rules.replay(sent.seed, sent.moves);
   if (!run || !run.score || run.score !== sent.score) return refuse_('invalid');
   if (rowsThisMinute_() >= ROWS_PER_MINUTE) return refuse_('busy');
   const tag = tag_(sent.pid);
 
   return locked_(() => {
-    const sheet = sheet_();
+    const sheet = sheet_(game);
     const scores = readScores_(sheet);
     const rows = scores.rows;
     let row = findRun_(sheet, rows, tag, sent.seed);
@@ -106,7 +117,7 @@ function submit_(e) {
       rows.push(row);
       countRow_();
     }
-    publish_(rows);
+    publish_(game, rows);
 
     // A run the owner has hidden still gets an ordinary answer. Hiding is meant to be quiet.
     const ranking = ranking_(rows.concat(Object.assign({}, row, { hidden: false })), -Infinity);
@@ -175,25 +186,28 @@ function countRow_() {
 
 // ------------------------------------------------------------------ boards
 
-function cachedBoard_() {
-  return CacheService.getScriptCache().get('board');
+function boardKey_(game) {
+  return 'board-' + game.rules.VERSION;
 }
 
-// Works out what GET sends, keeps a copy for the next visitors and returns it.
-function publish_(rows) {
+function cachedBoard_(game) {
+  return JSON.parse(CacheService.getScriptCache().get(boardKey_(game)));
+}
+
+// Works out a game's board, keeps a copy for the next visitors and returns it.
+function publish_(game, rows) {
   const top = (ranking) => ranking.slice(0, SHOWN).map((r) => (
     { name: r.name, score: r.score, scenes: r.scenes, streak: r.streak, at: r.at, tag: r.tag }
   ));
   const all = ranking_(rows, -Infinity);
-  const text = JSON.stringify({
-    ok: true,
-    v: UrinalEngine.VERSION,
+  const board = {
+    v: game.rules.VERSION,
     all: top(all),
     week: top(ranking_(rows, Date.now() - WEEK_MS)),
     players: all.length
-  });
-  CacheService.getScriptCache().put('board', text, CACHE_SECONDS);
-  return text;
+  };
+  CacheService.getScriptCache().put(boardKey_(game), JSON.stringify(board), CACHE_SECONDS);
+  return board;
 }
 
 // Each player's best run, highest first.
@@ -213,17 +227,20 @@ function ahead_(a, b) {
 
 // --------------------------------------------------------------- the Sheet
 
-function sheet_() {
+function sheet_(game) {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   if (!book) {
     throw new Error('This script does not belong to a Sheet. Start again from a Google Sheet, under Extensions > Apps Script.');
   }
-  // The owner may have renamed the tab. Its ID stays the same.
+  // The owner may have renamed the tab. Its ID stays the same. Or they were ahead
+  // of us and made it by hand, in capitals, and then a second one is refused.
   const properties = PropertiesService.getScriptProperties();
-  const renamed = (tab) => String(tab.getSheetId()) === properties.getProperty('TAB_ID');
-  const sheet = book.getSheetByName(TAB) || book.getSheets().find(renamed) || book.insertSheet(TAB, 0);
+  const renamed = (tab) => String(tab.getSheetId()) === properties.getProperty(game.id);
+  const alike = (tab) => tab.getName().toLowerCase() === game.tab.toLowerCase();
+  const sheet = book.getSheetByName(game.tab) || book.getSheets().find(renamed) || book.getSheets().find(alike) ||
+    book.insertSheet(game.tab, game.place);
   if (sheet.getLastRow()) return sheet;
-  properties.setProperty('TAB_ID', String(sheet.getSheetId()));
+  properties.setProperty(game.id, String(sheet.getSheetId()));
   const height = sheet.getMaxRows();
   sheet.getRange(1, 1, height, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   // A run is a long line of text. Clipped, it does not spill over Hide.
@@ -236,7 +253,7 @@ function sheet_() {
 }
 
 /*
- * Every score in the Sheet, and the first free line. The owner may have sorted
+ * Every score in a tab, and the first free line. The owner may have sorted
  * it, left gaps, retyped cells or lost the header, so this takes what makes
  * sense and skips the rest. It leaves out Run, which is long and rarely needed.
  */

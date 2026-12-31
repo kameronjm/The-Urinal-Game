@@ -1,7 +1,7 @@
 /** @OnlyCurrentDoc */
 /*
- * The leaderboard for The Urinal Game. Made by "npm run build" from js/engine.js
- * and backend/server.js, so change those and not this file.
+ * The leaderboard for The Urinal Game. Made by "npm run build" from js/engine.js,
+ * js/jake.js and backend/server.js, so change those and not this file.
  *
  * SETUP, once, on a computer, with a personal Google account:
  *   1. Make a new Google Sheet. In its menu: Extensions > Apps Script.
@@ -13,7 +13,8 @@
  *      Go to (your project) > Allow.
  *   5. Copy the web app URL, the one ending in /exec, into config.js.
  * To check it, open that URL in a private window. It should show text starting
- * with {"ok":true and there should be a Scores tab in your Sheet.
+ * with {"ok":true and there should be two new tabs in your Sheet: Scores, which is
+ * for Rush Hour, and Jake Mode.
  *
  * TAKING A SCORE DOWN: type anything in its Hide column, or delete the row. The
  * board follows within a minute. Sort and edit the rows as you like, but leave the
@@ -34,7 +35,8 @@
  * One file, three users: the browser, the tests, and the Google Apps Script
  * leaderboard (tools/build-backend.mjs pastes it into backend/Code.gs). The
  * leaderboard replays every run with this same code, so a posted score is
- * always worked out by the server and never taken on trust.
+ * always worked out by the server and never taken on trust. Jake Mode
+ * (js/jake.js) is built on top of it and gets the same treatment.
  *
  * Integer maths only. Every device has to deal the same scenes from the same
  * seed, and Math.pow and friends are allowed to differ between engines.
@@ -404,12 +406,14 @@ var UrinalEngine = (function () {
   /*
    * Replay a finished run from its seed and its moves ([choice, ms] pairs).
    * Returns the run, or null if the moves could not have come from the game.
+   * `game` is for Jake (js/jake.js), who deals and marks in his own way.
    */
-  function replay(seed, moves) {
+  function replay(seed, moves, game) {
     if (!isInt(seed, 0, 4294967295)) return null;
     if (!Array.isArray(moves) || !moves.length || moves.length > MAX_SCENES) return null;
-    var deck = createDeck(seed);
-    var run = createRun();
+    var rules = game || { createDeck: createDeck, createRun: createRun, step: step };
+    var deck = rules.createDeck(seed);
+    var run = rules.createRun();
     for (var i = 0; i < moves.length; i++) {
       if (run.over) return null;
       var scene = deck.next();
@@ -418,7 +422,7 @@ var UrinalEngine = (function () {
       if (!isInt(move[0], TIMEOUT, scene.slots.length)) return null;
       if (!isInt(move[1], MIN_MS, scene.limit)) return null;
       if (move[0] === TIMEOUT && move[1] !== scene.limit) return null;
-      step(run, scene, move[0], move[1]);
+      rules.step(run, scene, move[0], move[1]);
     }
     return run;
   }
@@ -439,18 +443,318 @@ var UrinalEngine = (function () {
 if (typeof module !== 'undefined' && module.exports) module.exports = UrinalEngine;
 
 /*
+ * Jake Mode: the house rules, backwards.
+ *
+ * Jake is only here for the company, so the right urinal is the one that makes
+ * the most people wish they had waited. Bathrooms, clock and points are those of
+ * Rush Hour (js/engine.js). Only the manners are missing.
+ *
+ * The leaderboard replays his runs with this same code, as it does with those of
+ * Rush Hour. Changing anything here that affects scenes or scores? Bump VERSION,
+ * rebuild the backend and redeploy it.
+ */
+var JakeEngine = (function (E) {
+  'use strict';
+
+  // The last two digits are his own. The rest is Rush Hour's, because a change to
+  // its clock or its points is a change to his. That makes it higher than any of
+  // Rush Hour's own, so a script that has never heard of Jake says it is behind,
+  // and the page keeps his runs until it has caught up.
+  var VERSION = E.VERSION * 100 + 1;
+
+  var OPEN = E.OPEN;
+  var MAN = E.MAN;
+  var BIG = E.BIG;
+  var BROKEN = E.BROKEN;
+  var TALKER = E.TALKER;
+
+  // ---------------------------------------------------------------- etiquette
+
+  /*
+   * What Jake believes:
+   *   1. Get right next to somebody.
+   *   2. Between two is better than next to one.
+   *   3. On a tie, take the one nearest the door, where everybody walks past.
+   *   4. Nobody to bother? Leave.
+   *   5. Next to The Big Guy beats everything.
+   *   6. The Talker likes company, so he does not count.
+   *
+   * Returns the same as analyze() in js/engine.js: the best choice (the door is
+   * slots.length) and the working for every open urinal. `ignore` switches rule 5
+   * or 6 off.
+   */
+  function analyze(slots, door, ignore) {
+    var n = slots.length;
+    var spots = [];
+    var i, u;
+
+    function minds(kind) {
+      return kind === MAN || kind === BIG || (kind === TALKER && ignore === 'talker');
+    }
+
+    for (u = 0; u < n; u++) {
+      if (slots[u] !== OPEN) continue;
+      var near = E.NOBODY;
+      var next = E.NOBODY;
+      for (i = 0; i < n; i++) {
+        if (!minds(slots[i])) continue;
+        var d = i > u ? i - u : u - i;
+        if (d < near) { next = near; near = d; } else if (d < next) { next = d; }
+      }
+      spots.push({
+        at: u,
+        guys: (minds(slots[u - 1]) ? 1 : 0) + (minds(slots[u + 1]) ? 1 : 0), // who will mind him
+        bigs: (slots[u - 1] === BIG ? 1 : 0) + (slots[u + 1] === BIG ? 1 : 0),
+        next: next,                                                         // the second nearest guy
+        steps: door === 'R' ? n - u : u + 1,
+        chat: slots[u - 1] === TALKER || slots[u + 1] === TALKER
+      });
+    }
+
+    function big(s) { return s.bigs > 0 && ignore !== 'big'; }
+
+    // Positive if Jake likes `a` better than `b`, zero if it is up to the door.
+    function rank(a, b) { return (big(a) - big(b)) * 9 + a.guys - b.guys; }
+
+    var best = null;
+    var tie = false;
+    var free = spots.filter(function (s) { return s.guys > 0; });
+    free.forEach(function (s) {
+      var r = best ? rank(s, best) : 1;
+      if (r > 0) { best = s; tie = false; } else if (r === 0) { tie = true; if (s.steps < best.steps) best = s; }
+    });
+
+    return {
+      best: best ? best.at : n,
+      guys: best ? best.guys : 0,
+      tie: tie,
+      /*
+       * People who go by feel would settle some rooms differently: two Big Guys
+       * beat one, the next guy along is close as well, or there is somebody in
+       * there but no way to get at him. Only deal rooms where they all agree.
+       */
+      fair: best ? free.every(function (s) {
+        return s === best || rank(s, best) < 0 || (s.bigs <= best.bigs && s.next >= best.next);
+      }) : !slots.some(minds),
+      spots: spots
+    };
+  }
+
+  // Which rule decided the scene: beside, between, tie, leave, big or talker.
+  function deciding(slots, door) {
+    var a = analyze(slots, door);
+    if (slots.indexOf(BIG) >= 0 && analyze(slots, door, 'big').best !== a.best) return 'big';
+    if (slots.indexOf(TALKER) >= 0 && analyze(slots, door, 'talker').best !== a.best) return 'talker';
+    if (a.best === slots.length) return 'leave';
+    return a.tie ? 'tie' : a.guys > 1 ? 'between' : 'beside';
+  }
+
+  /*
+   * Mark a choice. `reason` is why it was right (see deciding) or what was wrong
+   * with it: timeout, taken, broken, left, talker (next to him, and he does not
+   * count), empty (nobody to bother at all), alone (nobody to bother there), big
+   * (not next to him), half (one guy where there could have been two), tie (the
+   * wrong end). `guys` is how many are standing next to Jake.
+   */
+  function judge(scene, choice) {
+    var slots = scene.slots;
+    var n = slots.length;
+    var a = analyze(slots, scene.door);
+    var spot = a.spots.find(function (s) { return s.at === choice; });
+    var best = a.spots.find(function (s) { return s.at === a.best; });
+    var out = { ok: choice === a.best, best: a.best, reason: '', guys: spot ? spot.guys : 0 };
+    if (out.ok) out.reason = deciding(slots, scene.door);
+    else if (choice === E.TIMEOUT) out.reason = 'timeout';
+    else if (choice === n) out.reason = 'left';
+    else if (!spot) out.reason = slots[choice] === BROKEN ? 'broken' : 'taken';
+    else if (spot.chat && (!spot.guys || analyze(slots, scene.door, 'talker').best === choice)) out.reason = 'talker';
+    else if (!spot.guys) out.reason = a.best === n ? 'empty' : 'alone';
+    else if (best.bigs && !spot.bigs) out.reason = 'big';
+    else out.reason = spot.guys === best.guys ? 'tie' : spot.chat ? 'talker' : 'half';
+    return out;
+  }
+
+  // ------------------------------------------------------------------- scenes
+
+  // How often each kind of puzzle comes up in the venues of Rush Hour.
+  var MIX = {
+    diner: { beside: 25, tie: 35, between: 40 },
+    office: { beside: 15, tie: 20, between: 27, big: 32, leave: 6 },
+    bar: { beside: 12, tie: 35, between: 25, big: 22, leave: 6 },
+    gas: { beside: 14, tie: 27, between: 27, big: 24, leave: 8 },
+    airport: { beside: 10, tie: 20, between: 20, big: 18, talker: 26, leave: 6 },
+    stadium: { beside: 10, tie: 22, between: 22, big: 20, talker: 20, leave: 6 },
+    overtime: { beside: 10, tie: 22, between: 22, big: 20, talker: 20, leave: 6 }
+  };
+  var OVERTIME_STEP_MS = 40;
+  var OVERTIME_FLOOR_MS = 800;
+  var NEW_RULE_MS = 3000; // extra time to find your bearings: scene one, and every new rule
+
+  // mulberry32, as in js/engine.js.
+  function rng(seed) {
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0;
+      var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return (t ^ (t >>> 14)) >>> 0;
+    };
+  }
+
+  function pickWeighted(next, mix) {
+    var total = 0;
+    var key;
+    for (key in mix) total += mix[key];
+    var r = next() % total;
+    for (key in mix) { r -= mix[key]; if (r < 0) return key; }
+    return 'tie';
+  }
+
+  function randomSlots(next, level, want) {
+    var n = level.sizes[next() % level.sizes.length];
+    var crowd = 25 + next() % 50; // percent of urinals in use
+    var specials = 0;
+    var slots = [];
+    for (var i = 0; i < n; i++) {
+      var kind = OPEN;
+      if (want === 'leave') { // nobody at all, and not much plumbing either
+        if (level.extra.indexOf(BROKEN) >= 0 && specials < 2 && next() % 100 < 25) { kind = BROKEN; specials++; }
+      } else if (next() % 100 < crowd) {
+        kind = MAN;
+        if (level.extra.length && specials < 2 && next() % 100 < 38) {
+          kind = level.extra[next() % level.extra.length];
+          specials++;
+        }
+      }
+      slots.push(kind);
+    }
+    return slots;
+  }
+
+  /*
+   * Deals the scenes of a run in order, the same ones for the same seed. What a
+   * polite person would do is never right.
+   */
+  function createDeck(seed) {
+    var next = rng(seed);
+    var index = 0;
+    var levelNo = 0;
+    var inLevel = 0;
+    var lastKey = '';
+    var recent = []; // the last five rows, seen from the door, whoever was in them
+    var lastBest = -1;
+    var exitAt = 3 + next() % 3; // the diner is empty once
+
+    return {
+      next: function () {
+        var level = E.LEVELS[levelNo];
+        var opening = inLevel === 0;
+        var want = pickWeighted(next, MIX[level.id]);
+        var fresh = opening ? level.fresh : '';
+        // One guy first, then two, and let a new rule matter at once: an
+        // out-of-order urinal has to be the one Jake had his eye on.
+        if (index === 0) want = 'beside';
+        if (index === 1) want = 'between';
+        if (index === exitAt) want = 'leave';
+        if (fresh === 'big') want = 'big';
+        if (fresh === 'door') want = 'tie';
+        if (fresh === 'broken') want = 'between';
+        if (fresh === 'talker') want = 'talker';
+
+        var slots, door, key, shape, a;
+        for (var tries = 0; tries < 4000; tries++) { // the first out-of-order urinal takes hundreds
+          door = level.flip && (fresh === 'door' || next() % 2) ? 'L' : 'R';
+          slots = randomSlots(next, level, want);
+          key = door + slots.join('');
+          if (key === lastKey || slots.indexOf(OPEN) < 0) continue;
+          shape = slots.map(function (k) { return E.isPerson(k) ? MAN : k; });
+          if (door === 'L') shape.reverse();
+          shape = shape.join('');
+          if (tries < 300 && recent.indexOf(shape) >= 0) continue;
+          a = analyze(slots, door);
+          if (!a.fair || E.analyze(slots, door).best === a.best) continue;
+          if (fresh === 'broken' && analyze(slots.map(function (k) { return k === BROKEN ? OPEN : k; }), door).best === a.best) continue;
+          if (tries < 3600 && deciding(slots, door) !== want) continue;
+          if (tries < 3600 && slots.indexOf(OPEN) === slots.lastIndexOf(OPEN)) continue; // no choice
+          if (tries < 300 && a.best === lastBest) continue;
+          break;
+        }
+        lastKey = key;
+        recent = [shape].concat(recent).slice(0, 5);
+        lastBest = a.best;
+
+        var limit = level.limit;
+        if (level.id === 'overtime') limit = Math.max(OVERTIME_FLOOR_MS, limit - OVERTIME_STEP_MS * inLevel);
+        if (fresh || index === 0) limit += NEW_RULE_MS;
+
+        var scene = {
+          index: index,
+          level: levelNo,
+          slots: slots,
+          looks: slots.map(function () { return next() % 1000; }), // appearance only
+          door: door,
+          limit: limit,
+          fresh: fresh,
+          opening: opening
+        };
+        index++;
+        inLevel++;
+        if (inLevel >= level.scenes && levelNo < E.LEVELS.length - 1) { levelNo++; inLevel = 0; }
+        return scene;
+      }
+    };
+  }
+
+  // ------------------------------------------------------------------ scoring
+
+  function createRun() {
+    var run = E.createRun();
+    run.guys = 0; // everybody Jake has stood next to
+    return run;
+  }
+
+  // Rush Hour does the sums: two free urinals, of which the first is right.
+  function step(run, scene, choice, ms) {
+    var verdict = judge(scene, choice);
+    var out = E.step(run, { slots: [OPEN, OPEN], door: 'R', limit: scene.limit, level: scene.level }, verdict.ok ? 0 : 1, ms);
+    out.best = verdict.best;
+    out.reason = verdict.reason;
+    run.guys += verdict.guys;
+    return out;
+  }
+
+  // A run from its seed and its moves, or null if this game cannot have made them.
+  function replay(seed, moves) {
+    return E.replay(seed, moves, { createDeck: createDeck, createRun: createRun, step: step });
+  }
+
+  return {
+    VERSION: VERSION,
+    analyze: analyze, deciding: deciding, judge: judge,
+    createDeck: createDeck, createRun: createRun, step: step, replay: replay
+  };
+})(typeof module !== 'undefined' && module.exports ? require('./engine.js') : UrinalEngine);
+
+if (typeof module !== 'undefined' && module.exports) module.exports = JakeEngine;
+
+/*
  * The leaderboard: a Google Sheet behind a small web app.
  *
- * tools/build-backend.mjs joins js/engine.js and this file into Code.gs, which
- * is what gets pasted into Apps Script.
+ * tools/build-backend.mjs joins js/engine.js, js/jake.js and this file into
+ * Code.gs, which is what gets pasted into Apps Script.
  *
  * A browser can send anything, so nothing it says is taken on trust. A run
  * arrives as a seed and a list of moves, is played again here by the game's own
  * rules, and the score that goes in the Sheet is the one that comes out.
  */
 
+// The two games that are ranked, each with a tab of its own: what it is called,
+// where it goes, and where its ID is kept in case the owner renames it.
 // var, so that a second pasted copy replaces the first instead of refusing to load.
-var TAB = 'Scores';
+var RUSH = { rules: UrinalEngine, tab: 'Scores', place: 0, id: 'TAB_ID' };
+var JAKE = { rules: JakeEngine, tab: 'Jake Mode', place: 1, id: 'TAB_ID_JAKE' };
+
 var HEADERS = ['When', 'Name', 'Score', 'Scenes', 'Best streak', 'Player', 'Run', 'Hide'];
 var RUN = HEADERS.indexOf('Run') + 1;
 var HIDE = HEADERS.indexOf('Hide') + 1;
@@ -465,10 +769,17 @@ var MAX_BODY = 1000 + 40 * UrinalEngine.MAX_SCENES; // roomy enough for the long
 // ---------------------------------------------------------------- web app
 
 function doGet() {
-  return reply_(() => cachedBoard_() || locked_(() => {
-    // Whoever had the lock before us has probably just done the work.
-    return cachedBoard_() || publish_(readScores_(sheet_()).rows);
-  }));
+  // Whoever had the lock before us has probably just done the work, so look again.
+  const fresh = (game) => cachedBoard_(game) || publish_(game, readScores_(sheet_(game)).rows);
+  return reply_(() => boards_(cachedBoard_) || locked_(() => boards_(fresh)));
+}
+
+// What GET sends, or nothing if either is missing. Jake's board sits inside the
+// other one, where a page from before Jake does not look.
+function boards_(boardOf) {
+  const rush = boardOf(RUSH);
+  const jake = rush && boardOf(JAKE);
+  return jake && Object.assign({ ok: true }, rush, { jake: jake });
 }
 
 function doPost(e) {
@@ -482,8 +793,7 @@ function doPost(e) {
 function reply_(work) {
   let text;
   try {
-    const answer = work();
-    text = typeof answer === 'string' ? answer : JSON.stringify(answer);
+    text = JSON.stringify(work());
   } catch (err) {
     rememberError_(err);
     text = JSON.stringify(refuse_('server'));
@@ -522,17 +832,18 @@ function locked_(work) {
 function submit_(e) {
   const sent = parse_(e);
   if (!sent) return refuse_('invalid');
+  const game = sent.game === 'jake' ? JAKE : RUSH; // which goes without saying
   // With ours in the answer the page can tell which of us is behind.
-  if (sent.v !== UrinalEngine.VERSION) return Object.assign(refuse_('version'), { v: UrinalEngine.VERSION });
+  if (sent.v !== game.rules.VERSION) return Object.assign(refuse_('version'), { v: game.rules.VERSION });
   const name = cleanName_(sent.name) || 'ANON';
   if (isRude_(name)) return refuse_('name');
-  const run = UrinalEngine.replay(sent.seed, sent.moves);
+  const run = game.rules.replay(sent.seed, sent.moves);
   if (!run || !run.score || run.score !== sent.score) return refuse_('invalid');
   if (rowsThisMinute_() >= ROWS_PER_MINUTE) return refuse_('busy');
   const tag = tag_(sent.pid);
 
   return locked_(() => {
-    const sheet = sheet_();
+    const sheet = sheet_(game);
     const scores = readScores_(sheet);
     const rows = scores.rows;
     let row = findRun_(sheet, rows, tag, sent.seed);
@@ -546,7 +857,7 @@ function submit_(e) {
       rows.push(row);
       countRow_();
     }
-    publish_(rows);
+    publish_(game, rows);
 
     // A run the owner has hidden still gets an ordinary answer. Hiding is meant to be quiet.
     const ranking = ranking_(rows.concat(Object.assign({}, row, { hidden: false })), -Infinity);
@@ -615,25 +926,28 @@ function countRow_() {
 
 // ------------------------------------------------------------------ boards
 
-function cachedBoard_() {
-  return CacheService.getScriptCache().get('board');
+function boardKey_(game) {
+  return 'board-' + game.rules.VERSION;
 }
 
-// Works out what GET sends, keeps a copy for the next visitors and returns it.
-function publish_(rows) {
+function cachedBoard_(game) {
+  return JSON.parse(CacheService.getScriptCache().get(boardKey_(game)));
+}
+
+// Works out a game's board, keeps a copy for the next visitors and returns it.
+function publish_(game, rows) {
   const top = (ranking) => ranking.slice(0, SHOWN).map((r) => (
     { name: r.name, score: r.score, scenes: r.scenes, streak: r.streak, at: r.at, tag: r.tag }
   ));
   const all = ranking_(rows, -Infinity);
-  const text = JSON.stringify({
-    ok: true,
-    v: UrinalEngine.VERSION,
+  const board = {
+    v: game.rules.VERSION,
     all: top(all),
     week: top(ranking_(rows, Date.now() - WEEK_MS)),
     players: all.length
-  });
-  CacheService.getScriptCache().put('board', text, CACHE_SECONDS);
-  return text;
+  };
+  CacheService.getScriptCache().put(boardKey_(game), JSON.stringify(board), CACHE_SECONDS);
+  return board;
 }
 
 // Each player's best run, highest first.
@@ -653,17 +967,20 @@ function ahead_(a, b) {
 
 // --------------------------------------------------------------- the Sheet
 
-function sheet_() {
+function sheet_(game) {
   const book = SpreadsheetApp.getActiveSpreadsheet();
   if (!book) {
     throw new Error('This script does not belong to a Sheet. Start again from a Google Sheet, under Extensions > Apps Script.');
   }
-  // The owner may have renamed the tab. Its ID stays the same.
+  // The owner may have renamed the tab. Its ID stays the same. Or they were ahead
+  // of us and made it by hand, in capitals, and then a second one is refused.
   const properties = PropertiesService.getScriptProperties();
-  const renamed = (tab) => String(tab.getSheetId()) === properties.getProperty('TAB_ID');
-  const sheet = book.getSheetByName(TAB) || book.getSheets().find(renamed) || book.insertSheet(TAB, 0);
+  const renamed = (tab) => String(tab.getSheetId()) === properties.getProperty(game.id);
+  const alike = (tab) => tab.getName().toLowerCase() === game.tab.toLowerCase();
+  const sheet = book.getSheetByName(game.tab) || book.getSheets().find(renamed) || book.getSheets().find(alike) ||
+    book.insertSheet(game.tab, game.place);
   if (sheet.getLastRow()) return sheet;
-  properties.setProperty('TAB_ID', String(sheet.getSheetId()));
+  properties.setProperty(game.id, String(sheet.getSheetId()));
   const height = sheet.getMaxRows();
   sheet.getRange(1, 1, height, 1).setNumberFormat('yyyy-mm-dd hh:mm');
   // A run is a long line of text. Clipped, it does not spill over Hide.
@@ -676,7 +993,7 @@ function sheet_() {
 }
 
 /*
- * Every score in the Sheet, and the first free line. The owner may have sorted
+ * Every score in a tab, and the first free line. The owner may have sorted
  * it, left gaps, retyped cells or lost the header, so this takes what makes
  * sense and skips the rest. It leaves out Run, which is long and rarely needed.
  */

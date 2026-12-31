@@ -267,6 +267,7 @@
     venues: VENUES,
     unit: 'SCORE',
     lives: 'DIGNITY',
+    won: 'THERE ARE NO MORE BATHROOMS',
     yes: function () { return 'CORRECT!'; },
     no: function () { return 'WRONG!'; },
     healed: 'Ten in a row. Dignity restored.',

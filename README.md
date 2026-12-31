@@ -10,10 +10,12 @@ The graphing calculator classic, rebuilt for the web. It opens without a signal,
 played.
 
 - **Classic Six**: the six scenes of the TI-83 game, with the same answers.
-- **Rush Hour**: a new bathroom every few seconds until your dignity runs out. This is the ranked one, and quick
-  answers score more. New trouble arrives as you go: The Big Guy, doors that move, urinals out of order, The Talker.
+- **Rush Hour**: a new bathroom every few seconds until your dignity runs out. Quick answers score more. New trouble
+  arrives as you go: The Big Guy, doors that move, urinals out of order, The Talker.
 - **Jake Mode**: the rules backwards. Jake came for the company, so make everybody as uncomfortable as you can. Three
-  polite answers and he loses his nerve. Your best stays on your device and is not on the leaderboard.
+  polite answers and he loses his nerve.
+
+Rush Hour and Jake Mode are ranked, each on a leaderboard of its own.
 
 | | Phone | Keyboard |
 |---|---|---|
@@ -46,13 +48,16 @@ make a leaderboard, on a computer, signed in to a personal Google account (work 
 5. Copy the web app URL, the one ending in `/exec`. Open [`config.js`](config.js) on GitHub, click the pencil, paste the
    URL between the two quotes and press **Commit changes**.
 
-A few minutes later HIGH SCORES in the game has the tabs WORLD, WEEK and MINE. If not:
+A few minutes later HIGH SCORES in the game has the tabs WORLD, WEEK and MINE. The first visit there adds two tabs to the
+Sheet: **Scores**, which is for Rush Hour, and **Jake Mode**. If not:
 
 - **It still says THIS DEVICE:** the page is an old copy, so reload it. Otherwise a quote or a bracket went missing in
   `config.js`. The line should read `leaderboardUrl: 'https://script.google.com/macros/s/.../exec'`.
 - **CHECK CONFIG.JS:** that is not the web app URL. It ends in `/exec`, not in `/dev` or `/edit`.
 - **NO SIGNAL IN HERE, although there is one:** open the URL in a private window. If Google asks you to sign in, the
   access is not set to **Anyone**. If all is well you see text starting with `{"ok":true`.
+- **BOARD OUT OF DATE:** the script is older than the game. Update it as described below. Scores wait on the players'
+  devices until then.
 
 Good to know:
 
@@ -64,8 +69,8 @@ Good to know:
 - **Cheating:** a run is sent as its seed and its moves. The script plays them again by the same rules and works out the
   score itself, so nobody can post a number they did not play. It cannot tell a person from a bot.
 - **One phone, many friends:** each name gets its own line, its best run. The Sheet keeps every run that was posted.
-- **Privacy:** the Sheet can stay private. It holds the name a player typed, their run and a scrambled ID for their
-  device, nothing else.
+- **Privacy:** the Sheet can stay private. It holds the name a player typed, their run, when it was posted and a
+  scrambled ID for their device, nothing else.
 
 ## Working on it
 
@@ -82,7 +87,7 @@ npm test
 | | |
 |---|---|
 | `js/engine.js` | the rules, the dealer and the scoring, shared with the leaderboard |
-| `js/jake.js` | Jake Mode: the rules backwards, and a dealer to go with them |
+| `js/jake.js` | Jake Mode: the rules backwards, and a dealer to go with them, shared as well |
 | `js/art.js` | every pixel in the scene, except Jake |
 | `js/jake-art.js` | Jake |
 | `js/lines.js` | the jokes, the verdicts and the venue cards |
@@ -90,8 +95,8 @@ npm test
 | `js/main.js` | the screens, with their menus and rule cards |
 | `backend/server.js` | the leaderboard script |
 
-After changing `js/engine.js` or `backend/server.js`, run `npm run build` and paste the new `backend/Code.gs` into
-Apps Script. Changing `js/jake.js` needs no new script in Google, because the leaderboard has never heard of Jake.
+After changing `js/engine.js`, `js/jake.js` or `backend/server.js`, run `npm run build` and paste the new
+`backend/Code.gs` into Apps Script.
 
 ## Credits
 
