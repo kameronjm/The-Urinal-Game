@@ -1,14 +1,14 @@
 /*
  * What Jake looks like, as rows of text in the alphabet of js/art.js, which puts
  * the parts together. h hair and beard, i strands in it, k skin, s skin in the
- * shade, w teeth, t the pullover, z its zip and whatever is under it.
+ * shade, w teeth and the pull of the zip, t the pullover.
  */
 (function (UG) {
   'use strict';
 
   UG.jake = {
     // Shades by letter: 0 paper, 1 light, 2 dark, 3 ink, 5 blue.
-    map: { h: 3, i: 2, k: 0, s: 1, w: 0, t: 5, a: 5, e: 5, c: 5, z: 3, l: 3, m: 3, b: 3, p: 1, q: 3, f: 3 },
+    map: { h: 3, i: 2, k: 0, s: 1, w: 0, t: 5, a: 5, e: 5, c: 5, l: 3, b: 3, p: 1, q: 3, f: 3 },
 
     // ------------------------------------------------- waiting, facing the room
     // 21 wide, centre column 10. The last row tucks into the collar.

@@ -104,8 +104,8 @@ var JakeEngine = (function (E) {
 
   /*
    * Mark a choice. `reason` is why it was right (see deciding) or what was wrong
-   * with it: timeout, taken, broken, left, talker (it would have been fine if he
-   * counted), empty (nobody to bother at all), alone (nobody to bother there), big
+   * with it: timeout, taken, broken, left, talker (next to him, and he does not
+   * count), empty (nobody to bother at all), alone (nobody to bother there), big
    * (not next to him), half (one guy where there could have been two), tie (the
    * wrong end). `guys` is how many are standing next to Jake.
    */
@@ -123,7 +123,7 @@ var JakeEngine = (function (E) {
     else if (spot.chat && (!spot.guys || analyze(slots, scene.door, 'talker').best === choice)) out.reason = 'talker';
     else if (!spot.guys) out.reason = a.best === n ? 'empty' : 'alone';
     else if (best.bigs && !spot.bigs) out.reason = 'big';
-    else out.reason = spot.guys < best.guys ? 'half' : 'tie';
+    else out.reason = spot.guys === best.guys ? 'tie' : spot.chat ? 'talker' : 'half';
     return out;
   }
 

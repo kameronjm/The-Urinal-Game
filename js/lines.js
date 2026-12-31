@@ -288,7 +288,7 @@
       venues: jakeVenues(),
       unit: 'CRINGE',
       lives: 'NERVE',
-      yes: function (left) { return left ? 'NOBODY HERE' : 'AWKWARD!'; },
+      yes: function (left) { return left ? 'NO AUDIENCE' : 'AWKWARD!'; },
       no: function (reason) { return { taken: 'TAKEN!', broken: 'BROKEN!' }[reason] || 'TOO POLITE!'; },
       healed: JAKE.healed,
       over: JAKE.over,

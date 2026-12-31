@@ -102,13 +102,13 @@
         'He asked who was next. He was.',
         'He was still choosing his opening line.',
         '"Long story short." It was not short.',
-        'A dozen hellos, and then it was too late.',
-        'Now they all give him plenty of room.'
+        'He practiced twelve hellos. Too late.',
+        'Now he gets plenty of room.'
       ],
       taken: [
         'Jake got in line. The line is one man.',
         'One urinal, two men. That does not divide.',
-        'Next to him, Jake. Next to.',
+        '"Room for one more?" There was not.',
         '"After you." The man was already there.',
         '"Scoot over." Urinals do not scoot.'
       ],
@@ -135,7 +135,7 @@
       alone: [
         'Perfect manners. I had to mark it wrong.',
         '"Can you hear me over there?" They said no.',
-        'Shoulders went down all over the room.',
+        'You could hear the shoulders drop.',
         'Ten quiet seconds. Jake counted them.',
         'A man in there got to finish a thought.'
       ],
@@ -172,7 +172,7 @@
     mutter: [
       'Everybody went quiet. Jake thinks it is his turn.',
       'He is looking for a neighbor. Not a urinal.',
-      'They all face the wall. Jake thinks they are shy.',
+      'Nobody turned around. Jake waved anyway.',
       'I was built for fractions.',
       'He wants everybody to share one fun fact.',
       'He is practicing "fancy meeting you here."',
@@ -207,7 +207,7 @@
       office: 'Stand right next to him. That beats everything.',
       bar: 'Check which end it is on. On a tie, Jake wants that end.',
       gas: 'Cannot be used. Nobody stands there, so no neighbor.',
-      airport: 'He likes company, so he does not count. Find somebody else.',
+      airport: 'He likes company, so he does not count. Nobody else? Leave.',
       stadium: 'Seven urinals. They came in here for some quiet.',
       overtime: 'Same rules, less time every scene. Word is getting around.'
     },

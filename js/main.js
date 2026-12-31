@@ -24,7 +24,8 @@
   var WIDE_W = 216; // room for a menu in two columns
 
   var RIGHT_MS = 1300;      // how long CORRECT! stays up; a tap skips it
-  var AWKWARD_MS = 2600;    // the same for Jake, who has a story to tell
+  var STORY_MS = 900;       // the same for Jake, who has a story to tell,
+  var LETTER_MS = 48;       // and then this for every letter of it
   var SETTLE_MS = 450;      // ignore taps this long after a mistake
   var GHOST_MS = 300;       // and this long after a menu appears
   var EARLY_MS = 400;       // and after a question: nobody has read it yet
@@ -460,10 +461,10 @@
   // ------------------------------------------------- rush hour and jake mode
 
   // The same game with and without manners. `rules` deals and marks, `words` has
-  // the texts, `rest` is how long a right answer stays up, and `over` is what
-  // happens once a run has ended.
-  var RUSH = { rules: E, words: lines, rest: RIGHT_MS, over: results };
-  var JAKE = { rules: J, words: lines.jake, rest: AWKWARD_MS, over: jakeResults };
+  // the texts, `rest` is how long a right answer with that text stays up, and
+  // `over` is what happens once a run has ended.
+  var RUSH = { rules: E, words: lines, rest: function () { return RIGHT_MS; }, over: results };
+  var JAKE = { rules: J, words: lines.jake, rest: function (story) { return STORY_MS + LETTER_MS * story.length; }, over: jakeResults };
 
   function rush() { play(RUSH); }
   function jake() { play(JAKE); }
@@ -541,6 +542,7 @@
     var inVenue = 0;
     var state = '';
     var since = 0;    // when the current state began, on the performance clock
+    var rest = 0;     // how long the right answer on the screen stays there
     var nextTick = 0;
     var paused = null;
     var stoppedAt = 0;       // while paused: when the clock stopped, if it did
@@ -638,7 +640,9 @@
         var points = make('p');
         points.append(make('span', 'inverse', '+' + result.points / result.multiplier + (result.multiplier > 1 ? '  x' + result.multiplier : '')));
         if (said && !stage.headroom()) points.append(make('span', 'dim', ' "' + said + '"')); // no room for it up there
-        say(points, result.healed ? words.healed : words.right(why, spots));
+        var story = result.healed ? words.healed : words.right(why, spots);
+        say(points, story);
+        rest = game.rest(story);
         audio.play('right');
         audio.play(left ? 'door' : isJake ? 'chat' : 'flush');
         if (result.healed) audio.play('heal');
@@ -745,7 +749,7 @@
       frame: function (now) {
         if (stoppedAt) return;
         var t = now - since;
-        if (state === 'right' && t > game.rest) proceed();
+        if (state === 'right' && t > rest) proceed();
         if (state !== 'ask') return;
         var f = Math.max(0, t / scene.limit);
         if (f >= 1) {
@@ -1471,6 +1475,9 @@
     if (!pickUp()) {
       if (location.hash === JAKE_PAGE) meetJake(); else menu();
     }
+    window.addEventListener('hashchange', function () { // that link in a tab where the game is open already
+      if (location.hash === JAKE_PAGE && ui.lcd.dataset.view === 'menu') meetJake();
+    });
     board.flush();
     window.addEventListener('online', function () { board.flush(); });
     if (/^https?:$/.test(location.protocol)) {

@@ -110,11 +110,11 @@ test('the reason given for a wrong answer is true', () => {
           taken: () => E.isPerson(slots[choice]),
           broken: () => slots[choice] === BROKEN,
           talker: () => [slots[choice - 1], slots[choice + 1]].includes(TALKER) &&
-            (!guys || J.analyze(slots.map((k) => (k === TALKER ? MAN : k)), door).best === choice),
+            (!guys || guysAt(slots, best) > guys || J.analyze(slots.map((k) => (k === TALKER ? MAN : k)), door).best === choice),
           empty: () => !guys && best === slots.length,
           alone: () => ![slots[choice - 1], slots[choice + 1]].some(E.isPerson) && best < slots.length,
           big: () => bigAt(slots, best) && !bigAt(slots, choice),
-          half: () => guys === 1 && guysAt(slots, best) === 2,
+          half: () => guys === 1 && guysAt(slots, best) === 2 && ![slots[choice - 1], slots[choice + 1]].includes(TALKER),
           tie: () => guys === guysAt(slots, best) && steps(slots, door, choice) > steps(slots, door, best)
         }[reason];
         assert.ok(truth && truth(), `${slots} ${door} choice ${choice}: "${reason}"`);
