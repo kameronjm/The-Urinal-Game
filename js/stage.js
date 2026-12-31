@@ -55,7 +55,11 @@
     return choice === this.scene.slots.length ? this.L.doorCol : this.L.cols[choice];
   };
 
-  // Put a new scene up with the player standing at the door.
+  /*
+   * Put a new scene up with the player standing at the door. Options: `jake` if
+   * the player is Jake, `at` to have him stand somewhere already, `empty` for no
+   * player at all, `title` for the title screen.
+   */
   Stage.prototype.show = function (scene, venue, opts) {
     this.scene = scene;
     this.venue = venue;
@@ -64,9 +68,30 @@
     this.title = Boolean(opts && opts.title);
     this.covered = false;
     this.door = 0;
+    this.jake = Boolean(opts && opts.jake);
     this.player = opts && opts.empty ? null :
-      { at: scene.slots.length, x: 0, step: 0, mood: 'calm', dir: scene.door === 'R' ? -1 : 1, path: null, gone: false };
+      { at: scene.slots.length, x: 0, step: 0, mood: 'calm', words: '', since: 0, dir: scene.door === 'R' ? -1 : 1, path: null, gone: false };
+    if (this.player && opts && opts.at !== undefined) {
+      this.player.at = opts.at;
+      this.arrive(opts.at < scene.slots.length, 'relief');
+    }
     this.relayout();
+  };
+
+  Stage.prototype.arrive = function (stepUp, mood) {
+    this.player.step = stepUp ? 1 : 0;
+    this.player.mood = mood;
+    this.player.since = performance.now();
+  };
+
+  // Does a speech bubble fit between his head and the banner?
+  Stage.prototype.headroom = function () { return this.L.feetY > 102; };
+
+  // Who is next to a spot: 1 somebody on the right, -1 on the left, 2 on both sides.
+  Stage.prototype.company = function (at) {
+    var left = E.isPerson(this.scene.slots[at - 1]);
+    var right = E.isPerson(this.scene.slots[at + 1]);
+    return left && right ? 2 : right ? 1 : left ? -1 : 0;
   };
 
   Stage.prototype.mood = function (mood) {
@@ -86,9 +111,10 @@
 
   /*
    * Walk the player to a column. He steps up to a free urinal, stops short of
-   * an occupied one, and leaves through the door if that was the choice.
+   * an occupied one, and leaves through the door if that was the choice. `words`
+   * is what Jake says when he gets there.
    */
-  Stage.prototype.send = function (choice, mood) {
+  Stage.prototype.send = function (choice, mood, words) {
     var p = this.player;
     if (!p) return;
     var leaving = choice === this.scene.slots.length;
@@ -104,6 +130,7 @@
       mood: mood
     };
     p.at = choice;
+    p.words = words || '';
     if (to !== from) p.dir = to < from ? -1 : 1;
   };
 
@@ -115,8 +142,7 @@
     p.x = Math.round(path.from + (path.to - path.from) * f);
     if (path.leaving) this.door = Math.min(1, (now - path.start) / 160);
     if (f < 1) return;
-    p.step = path.stepUp ? 1 : 0;
-    p.mood = path.mood;
+    this.arrive(path.stepUp, path.mood);
     p.gone = path.leaving;
     p.path = null;
   };
@@ -138,18 +164,24 @@
     art.drawRoom(lcd, L, this.venue);
     art.drawDoor(lcd, L, this.door);
     for (i = 0; i < slots.length; i++) art.drawUrinal(lcd, L, i, slots[i] === E.BROKEN ? E.BROKEN : E.OPEN);
-    // The Big Guy goes last: he overlaps his neighbours.
-    for (i = 0; i < slots.length; i++) {
-      if (E.isPerson(slots[i]) && slots[i] !== E.BIG) art.drawGuy(lcd, L, i, slots[i], looks[i], t);
-    }
-    for (i = 0; i < slots.length; i++) if (slots[i] === E.BIG) art.drawGuy(lcd, L, i, E.BIG, looks[i], t);
-
-    if (p) {
-      this.movePlayer(now);
-      if (!p.gone) {
-        art.drawPlayer(lcd, p.x, p.step ? L.feetY : L.walkY,
-          { t: t, walking: Boolean(p.path), dir: p.dir, mood: p.mood });
+    if (p) this.movePlayer(now);
+    // The Big Guy overlaps his neighbours, so he goes after them. Whoever has Jake
+    // next to him makes a scene, and that goes on top.
+    var jake = this.jake && p && p.step && p.mood === 'relief' ? p.at : NONE;
+    var since = this.calm || !p ? 0 : Math.max(1, now - p.since); // 0 is the still picture
+    for (var layer = 0; layer < 4; layer++) {
+      for (i = 0; i < slots.length; i++) {
+        var side = i === jake - 1 ? 1 : i === jake + 1 ? -1 : 0;
+        if (!E.isPerson(slots[i]) || (slots[i] === E.BIG ? 1 : 0) + (side ? 2 : 0) !== layer) continue;
+        art.drawGuy(lcd, L, i, slots[i], looks[i], t, side, since);
       }
+    }
+
+    if (p && !p.gone) {
+      art.drawPlayer(lcd, p.x, p.step ? L.feetY : L.walkY, {
+        t: t, walking: Boolean(p.path), dir: p.dir, mood: p.mood, step: p.step,
+        jake: this.jake, side: this.company(p.at), since: since, words: this.headroom() ? p.words : ''
+      });
     }
 
     var lit = this.hovered;

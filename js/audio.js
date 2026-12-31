@@ -103,6 +103,9 @@
       tone(0.08, 990, 0.14, 'square', 0.12);
     },
     flush: function () { noise(0.1, 0.9, 0.16, 1500, 260, 0.7); },
+    chat: function () { // Jake, making conversation
+      for (var i = 0; i < 6; i++) tone(0.26 + i * 0.09, 160 + Math.random() * 110, 0.07, 'square', 0.09);
+    },
     wrong: function () {
       tone(0, 210, 0.16, 'sawtooth', 0.16, 150);
       tone(0.17, 150, 0.3, 'sawtooth', 0.16, 80);

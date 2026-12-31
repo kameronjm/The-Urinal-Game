@@ -1,9 +1,10 @@
 /*
  * A graphing-calculator screen on a canvas.
  *
- * Everything is drawn into a small buffer of LCD pixels: four shades plus one
- * accent, the yellow of the 2nd key. present() turns that into colour and
- * smears changes across a few frames, the way a slow LCD does.
+ * Everything is drawn into a small buffer of LCD pixels: four shades plus two
+ * accents, the yellow of the 2nd key and the blue of Jake's pullover. present()
+ * turns that into colour and smears changes across a few frames, the way a slow
+ * LCD does.
  */
 (function (UG) {
   'use strict';
@@ -14,11 +15,13 @@
   var DARK = 2;
   var INK = 3;
   var YELLOW = 4;
+  var BLUE = 5;
 
-  var DENSITY = [0, 0.27, 0.62, 1, 0]; // how dark each shade reads
+  var DENSITY = [0, 0.27, 0.62, 1, 0, 0]; // how dark each shade reads
   var PAPER_RGB = [193, 205, 165];
   var INK_RGB = [27, 34, 24];
   var YELLOW_RGB = [246, 196, 0];
+  var BLUE_RGB = [52, 92, 158];
   // Pixels turn on quickly and let go slowly, so whatever moves stays solid and
   // drags a ghost behind it.
   var RISE_MS = 9;
@@ -60,19 +63,22 @@
     var w = Math.max(1, Math.floor(cssW * dpr / scale / step + 0.01)) * step;
     var h = Math.max(1, Math.floor(cssH * dpr / scale / step + 0.01)) * step;
     this.pixel = scale / dpr;
-    if (w !== this.w || h !== this.h) {
-      this.w = w;
-      this.h = h;
-      this.canvas.width = w;
-      this.canvas.height = h;
-      this.buf = new Uint8Array(w * h);
-      this.dark = new Float32Array(w * h);   // what the glass currently shows
-      this.gold = new Float32Array(w * h);
-      this.image = this.ctx.createImageData(w, h);
-      this.fresh = true;
-    }
+    if (w !== this.w || h !== this.h) this.resize(w, h);
     this.canvas.style.width = (w * this.pixel) + 'px';
     this.canvas.style.height = (h * this.pixel) + 'px';
+  };
+
+  Lcd.prototype.resize = function (w, h) {
+    this.w = w;
+    this.h = h;
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.buf = new Uint8Array(w * h);
+    this.dark = new Float32Array(w * h);   // what the glass currently shows
+    this.tint = new Float32Array(w * h);   // how much of an accent
+    this.hue = new Uint8Array(w * h);      // and which one was the last
+    this.image = this.ctx.createImageData(w, h);
+    this.fresh = true;
   };
 
   Lcd.prototype.clear = function (shade) {
@@ -93,7 +99,7 @@
 
   /*
    * Draw a sprite given as rows of text. '.' and ' ' are see-through, '0'-'3'
-   * are shades, 'Y' is the accent, and any other letter is looked up in
+   * are shades, 'Y' and 'B' the accents, and any other letter is looked up in
    * opts.map ({t: 1, h: 3}), so one sprite can wear many outfits. A map value
    * may also be a function (x, y) => shade, for patterns.
    */
@@ -108,6 +114,7 @@
         var shade;
         if (c >= '0' && c <= '3') shade = +c;
         else if (c === 'Y') shade = YELLOW;
+        else if (c === 'B') shade = BLUE;
         else {
           shade = map ? map[c] : undefined;
           if (typeof shade === 'function') shade = shade(i, j);
@@ -147,7 +154,8 @@
   Lcd.prototype.present = function (dt) {
     var buf = this.buf;
     var dark = this.dark;
-    var gold = this.gold;
+    var tint = this.tint;
+    var hue = this.hue;
     var data = this.image.data;
     var jump = this.fresh || dt === undefined;
     var rise = jump ? 1 : 1 - Math.exp(-dt / RISE_MS);
@@ -156,19 +164,21 @@
     for (var i = 0, p = 0; i < buf.length; i++, p += 4) {
       var shade = buf[i];
       var d = dark[i];
-      var g = gold[i];
+      var a = tint[i];
       var toDark = DENSITY[shade] - d;
-      var toGold = (shade === YELLOW ? 1 : 0) - g;
-      d += toDark * (toDark > 0 || toGold > 0 ? rise : fall);
-      g += toGold * (toDark > 0 || toGold > 0 ? rise : fall);
+      var toTint = (shade > INK ? 1 : 0) - a;
+      d += toDark * (toDark > 0 || toTint > 0 ? rise : fall);
+      a += toTint * (toDark > 0 || toTint > 0 ? rise : fall);
       dark[i] = d;
-      gold[i] = g;
+      tint[i] = a;
+      if (shade > INK) hue[i] = shade;
+      var accent = hue[i] === BLUE ? BLUE_RGB : YELLOW_RGB;
       var r = PAPER_RGB[0] + (INK_RGB[0] - PAPER_RGB[0]) * d;
       var gr = PAPER_RGB[1] + (INK_RGB[1] - PAPER_RGB[1]) * d;
       var b = PAPER_RGB[2] + (INK_RGB[2] - PAPER_RGB[2]) * d;
-      data[p] = r + (YELLOW_RGB[0] - r) * g;
-      data[p + 1] = gr + (YELLOW_RGB[1] - gr) * g;
-      data[p + 2] = b + (YELLOW_RGB[2] - b) * g;
+      data[p] = r + (accent[0] - r) * a;
+      data[p + 1] = gr + (accent[1] - gr) * a;
+      data[p + 2] = b + (accent[2] - b) * a;
       data[p + 3] = 255;
     }
     this.ctx.putImageData(this.image, 0, 0);
@@ -179,5 +189,6 @@
   Lcd.DARK = DARK;
   Lcd.INK = INK;
   Lcd.YELLOW = YELLOW;
+  Lcd.BLUE = BLUE;
   UG.Lcd = Lcd;
 })(window.UG = window.UG || {});

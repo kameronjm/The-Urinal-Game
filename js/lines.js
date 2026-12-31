@@ -1,6 +1,7 @@
 /*
  * What the calculator says: the jokes, the verdicts and the venue cards. Menus,
- * the house rules and other fixed texts are in main.js.
+ * the house rules and other fixed texts are in main.js, and Jake Mode has its own
+ * jokes in jake-lines.js.
  *
  * The smallest screens fit four lines of 22 characters, and an answer has to
  * share them: right() gets three of the four, wrong() gets two and the rule gets
@@ -227,16 +228,36 @@
   }
 
   // The rule to quote after a mistake: the one that was broken, or else the one
-  // that settles the scene. `room` is how far the right spot was from anybody.
+  // that settles the scene. `spots` is what analyze() in js/engine.js made of it.
   var LESSON = {
     big: 'big', talker: 'talker', boxed: 'boxed', tie: 'tie', close: 'room',
     room: 'room', squeeze: 'boxed', leave: 'leave', empty: 'tie'
   };
 
-  function ruleFor(reason, deciding, room) {
+  function ruleFor(reason, deciding, spots) {
     if (reason === 'cornered') return 'The wall is not a free side.';
-    if (reason === 'left') return room === 1 ? 'One free side is enough.' : RULES.room;
-    return RULES[LESSON[reason] || LESSON[deciding]];
+    if (reason === 'left') return spots.room === 1 ? 'One free side is enough.' : RULES.room;
+    return RULES[LESSON[reason] || (deciding === 'squeeze' && spots.tie ? 'tie' : LESSON[deciding])];
+  }
+
+  function titleIn(titles) {
+    return function (score) {
+      for (var i = 0; i < TITLES.length; i++) if (score >= TITLES[i][0]) return titles[i];
+      return titles[titles.length - 1];
+    };
+  }
+
+  // ------------------------------------------------------------------- jake
+
+  var JAKE = UG.jakeLines;
+  var JAKE_LESSON = { left: 'beside', talker: 'talker', alone: 'beside', big: 'big', half: 'between', tie: 'tie' };
+
+  function jakeVenues() {
+    var out = {};
+    Object.keys(VENUES).forEach(function (id) {
+      out[id] = { name: VENUES[id].name, isNew: VENUES[id].isNew, card: JAKE.venues[id] };
+    });
+    return out;
   }
 
   UG.lines = {
@@ -244,14 +265,45 @@
     classic: CLASSIC,
     classicEnd: CLASSIC_END,
     venues: VENUES,
-    right: function (reason) { return pick(RIGHT[reason] || RIGHT.room, 'right-' + reason); },
-    wrong: function (reason) { return pick(WRONG[reason] || WRONG.close, 'wrong-' + reason); },
-    retry: function (reason) { return pick(CLASSIC_RETRY[reason] || CLASSIC_RETRY.taken, 'retry-' + reason); },
+    unit: 'SCORE',
+    lives: 'DIGNITY',
+    yes: function () { return 'CORRECT!'; },
+    no: function () { return 'WRONG!'; },
+    healed: 'Ten in a row. Dignity restored.',
+    right: function (deciding, spots) {
+      var why = deciding === 'room' && spots.room >= 3 ? 'far' : deciding;
+      return pick(RIGHT[why], 'right-' + why);
+    },
+    wrong: function (reason) { return pick(WRONG[reason], 'wrong-' + reason); },
+    retry: function (reason) { return pick(CLASSIC_RETRY[reason], 'retry-' + reason); },
     mutter: function () { return pick(MUTTER, 'mutter'); },
     ruleFor: ruleFor,
-    title: function (score) {
-      for (var i = 0; i < TITLES.length; i++) if (score >= TITLES[i][0]) return TITLES[i][1];
-      return TITLES[TITLES.length - 1][1];
+    title: titleIn(TITLES.map(function (t) { return t[1]; })),
+
+    // The same again for Jake, plus what is only his.
+    jake: {
+      rules: JAKE.rules,
+      cards: JAKE.cards,
+      short: ['Get next to a guy.', 'Next to two? Better.', 'Tie? By the door.', 'Nobody? Leave.'],
+      venues: jakeVenues(),
+      unit: 'CRINGE',
+      lives: 'NERVE',
+      yes: function (left) { return left ? 'NOBODY HERE' : 'AWKWARD!'; },
+      no: function (reason) { return { taken: 'TAKEN!', broken: 'BROKEN!' }[reason] || 'TOO POLITE!'; },
+      healed: JAKE.healed,
+      over: JAKE.over,
+      won: JAKE.won,
+      right: function (deciding, spots) {
+        var big = spots.spots.some(function (s) { return s.at === spots.best && s.bigs; });
+        var why = deciding === 'beside' && big ? 'big' : deciding; // he is not just any man
+        return pick(JAKE.right[why], 'jake-right-' + why);
+      },
+      wrong: function (reason) { return pick(JAKE.wrong[reason], 'jake-wrong-' + reason); },
+      mutter: function (nobody) { return nobody ? pick(JAKE.nobody, 'jake-nobody') : pick(JAKE.mutter, 'jake-mutter'); },
+      quip: function () { return pick(JAKE.quips, 'jake-quip'); },
+      says: function (who) { return pick(JAKE.says[who], 'jake-says-' + who); },
+      ruleFor: function (reason, deciding) { return JAKE.rules[JAKE_LESSON[reason] || deciding]; },
+      title: titleIn(JAKE.titles)
     }
   };
 })(window.UG = window.UG || {});

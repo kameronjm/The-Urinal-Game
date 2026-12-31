@@ -5,6 +5,7 @@
   'use strict';
 
   var E = window.UrinalEngine;
+  var J = window.JakeEngine;
   var Stage = UG.Stage;
   var lines = UG.lines;
   var audio = UG.audio;
@@ -23,6 +24,7 @@
   var WIDE_W = 216; // room for a menu in two columns
 
   var RIGHT_MS = 1300;      // how long CORRECT! stays up; a tap skips it
+  var AWKWARD_MS = 2600;    // the same for Jake, who has a story to tell
   var SETTLE_MS = 450;      // ignore taps this long after a mistake
   var GHOST_MS = 300;       // and this long after a menu appears
   var EARLY_MS = 400;       // and after a question: nobody has read it yet
@@ -37,7 +39,7 @@
   function $(id) { return document.getElementById(id); }
 
   var ui = {
-    bezel: $('bezel'), lcd: $('lcd'), score: $('score'), streak: $('streak'), dignity: $('dignity'),
+    bezel: $('bezel'), lcd: $('lcd'), unit: $('unit'), score: $('score'), streak: $('streak'), dignity: $('dignity'),
     stage: $('stage'), banner: $('banner'), bladder: $('bladder'), level: $('level'),
     notice: $('notice'), say: $('say'), panel: $('panel'), aloud: $('aloud'), keys: $('keys'), digits: $('digits')
   };
@@ -234,7 +236,7 @@
    *   pick(c, at) a column of the scene was chosen (n means the door) by a finger
    *               that got there at that time
    *   tap()       any other tap on the glass
-   *   frame(now)  every animation frame
+   *   frame(now, dt)  every animation frame
    *   hide()      the page went to the background
    */
   function go(view, next) {
@@ -315,23 +317,28 @@
     var list = numbered([
       ['CLASSIC SIX', classic, 'UNTIMED'],
       ['RUSH HOUR', startRush, 'RANKED'],
+      ['JAKE MODE', meetJake, 'RUDE'],
       ['HIGH SCORES', scores, best ? fmt(best.score) : ''],
       ['RULES', rules],
       [soundLabel(), function () {
         audio.muted = !audio.muted;
         save('muted', audio.muted ? '1' : '');
-        list.rename(4, soundLabel());
-        list.mark(4);
+        list.rename(5, soundLabel());
+        list.mark(5);
         audio.play('right');
       }]
     ]);
     list.mark(typeof at === 'number' ? at : load('classic') ? 1 : 0);
+    var pair = make('div', 'pair'); // the two short ones share a line on a narrow glass
+    pair.append(list.box.children[4], list.box.children[5]);
+    list.box.append(pair);
     ui.panel.textContent = '';
     ui.panel.append(list.box);
 
-    // The bathroom stays busy behind the title.
+    // The bathroom stays busy behind the title, and now and then Jake drops in.
     var deck = E.createDeck(Math.floor(Math.random() * 1e9));
     var changeAt = 0;
+    var shown = 0;
     go('menu', {
       key: list.key,
       frame: function (now) {
@@ -339,7 +346,9 @@
         changeAt = now + 3500;
         var s = deck.next();
         while (s.slots.length !== 6 || s.door !== 'R') s = deck.next();
-        stage.show(s, 'classic', { title: true, empty: true });
+        var spot = J.analyze(s.slots, s.door).best;
+        var jake = ++shown % 3 === 0 && spot < s.slots.length;
+        stage.show(s, 'classic', { title: true, empty: !jake, jake: jake, at: spot });
       }
     });
     labelKeys(list.count);
@@ -423,6 +432,7 @@
       pick: function (c, at) { if (state === 'wait') next(); else if (at > askedAt) choose(c); },
       tap: function () { if (state === 'wait') next(); }
     });
+    ui.unit.textContent = 'SCORE';
     ui.dignity.textContent = '';
     ui.streak.className = 'streak';
     ask();
@@ -447,7 +457,16 @@
     }
   }
 
-  // -------------------------------------------------------------- rush hour
+  // ------------------------------------------------- rush hour and jake mode
+
+  // The same game with and without manners. `rules` deals and marks, `words` has
+  // the texts, `rest` is how long a right answer stays up, and `over` is what
+  // happens once a run has ended.
+  var RUSH = { rules: E, words: lines, rest: RIGHT_MS, over: results };
+  var JAKE = { rules: J, words: lines.jake, rest: AWKWARD_MS, over: jakeResults };
+
+  function rush() { play(RUSH); }
+  function jake() { play(JAKE); }
 
   // What the card before each venue shows off.
   var CARD_SCENES = {
@@ -459,23 +478,34 @@
     seven: { slots: [1, 1, 0, 1, 1, 0, 1], looks: [5, 18, 0, 33, 71, 0, 90], door: 'R' },
     overtime: { slots: [1, 0, 2, 0, 4, 0, 3], looks: [8, 0, 3, 0, 5, 0, 0], door: 'L' }
   };
+  // Jake needs somebody to stand next to.
+  var JAKE_SCENES = {
+    '': { slots: [0, 1, 0, 1, 0, 0], looks: [0, 12, 0, 47, 0, 0], door: 'R' },
+    door: { slots: [0, 0, 1, 0, 0, 0], looks: [0, 0, 26, 0, 0, 0], door: 'L' },
+    broken: { slots: [0, 1, 3, 1, 0, 0], looks: [0, 31, 0, 9, 0, 0], door: 'R' },
+    talker: { slots: [0, 0, 4, 0, 1, 0], looks: [0, 0, 5, 0, 22, 0], door: 'R' }
+  };
 
   function startRush() {
     if (load('rules')) { rush(); return; }
     // First time out: the house rules on one page.
     save('rules', '1');
-    var list = make('ol', 'rule-list');
-    [
+    page([make('p', '', 'HOUSE RULES'), ruleList([
       'Most room wins.',
       'Tie? Away from the door.',
       'Keep one side free. The door counts, the wall does not.',
       'No good spot? Leave.'
-    ].forEach(function (text, i) {
+    ])], [['GOT IT', rush]]);
+  }
+
+  function ruleList(rules, dash) {
+    var list = make(dash ? 'ul' : 'ol', 'rule-list');
+    rules.forEach(function (text, i) {
       var li = make('li');
-      li.append(make('span', '', (i + 1) + ':'), make('span', '', text));
+      li.append(make('span', '', dash || (i + 1) + ':'), make('span', '', text));
       list.append(li);
     });
-    page([make('p', '', 'HOUSE RULES'), list], [['GOT IT', rush]]);
+    return list;
   }
 
   /*
@@ -497,11 +527,14 @@
 
   // `saved` is a run that was cut off: its seed, the moves so far, and the time
   // spent on the question that was open.
-  function rush(saved) {
+  function play(game, saved) {
+    var rules = game.rules;
+    var words = game.words;
+    var isJake = game === JAKE;
     var seed = saved ? saved.seed : window.crypto && window.crypto.getRandomValues ?
       window.crypto.getRandomValues(new Uint32Array(1))[0] : Math.floor(Math.random() * 4294967296);
-    var deck = E.createDeck(seed);
-    var run = E.createRun();
+    var deck = rules.createDeck(seed);
+    var run = rules.createRun();
     var moves = [];
     var scene = null;
     var venue = null;
@@ -524,13 +557,13 @@
       var m = E.multiplier(run.streak);
       ui.streak.textContent = m > 1 ? 'x' + m : '';
       ui.streak.className = 'streak' + (m > 1 ? ' hot' : '');
-      drawDignity(run.dignity);
+      drawDignity(run.dignity, words.lives);
     }
 
     function draw() {
       scene = deck.next();
       if (scene.opening) {
-        venue = lines.venues[E.LEVELS[scene.level].id];
+        venue = words.venues[E.LEVELS[scene.level].id];
         inVenue = 0;
       }
     }
@@ -545,11 +578,14 @@
     }
 
     function card() {
-      stage.show(CARD_SCENES[scene.fresh] || CARD_SCENES[''], E.LEVELS[scene.level].id, { empty: true });
+      var sample = (isJake && JAKE_SCENES[scene.fresh]) || CARD_SCENES[scene.fresh] || CARD_SCENES[''];
+      stage.show(sample, E.LEVELS[scene.level].id,
+        isJake ? { jake: true, at: rules.analyze(sample.slots, sample.door).best } : { empty: true });
       placeKeys();
       labelKeys(0);
       banner(venue.name);
-      say(venue.isNew ? ['inverse', 'NEW: ' + venue.isNew] : null, venue.card, ['spoken', 'Press 2nd when ready.']);
+      say(['spoken', venue.name + '.'], venue.isNew ? ['inverse', 'NEW: ' + venue.isNew] : null, venue.card,
+        ['spoken', 'Press 2nd when ready.']);
       notice('TAP WHEN READY', true);
       audio.play('level');
       enter('card');
@@ -557,13 +593,13 @@
 
     function ask() {
       inVenue++;
-      stage.show(scene, E.LEVELS[scene.level].id);
+      stage.show(scene, E.LEVELS[scene.level].id, { jake: isJake });
       placeKeys();
       labelScene(scene);
       banner('');
       // The first scene of a venue repeats what is new. After that, small talk.
-      say(['spoken', describe(scene)], ['dim', venue.name + ' ' + inVenue],
-        scene.fresh ? venue.card : lines.mutter());
+      say(['spoken', describe(scene)], ['dim', scene.fresh ? 'NEW: ' + venue.isNew : venue.name + ' ' + inVenue],
+        scene.fresh ? venue.card : words.mutter(!scene.slots.some(E.isPerson)));
       notice('');
       fill(0);
       nextTick = 0.7;
@@ -585,20 +621,26 @@
       if (c === E.TIMEOUT || interrupted) ms = scene.limit;
       moves.push([c, ms]);
       var before = E.multiplier(run.streak);
-      var why = E.deciding(scene.slots, scene.door);
-      var spots = E.analyze(scene.slots, scene.door);
-      var result = E.step(run, scene, c, ms);
+      var why = rules.deciding(scene.slots, scene.door);
+      var spots = rules.analyze(scene.slots, scene.door);
+      var result = rules.step(run, scene, c, ms);
+      var left = c === scene.slots.length;
+      // Jake and The Talker get on like a house on fire, points or not.
+      var happy = result.ok || (isJake && result.reason === 'talker');
+      var said = isJake && happy && !left ? opener(scene.slots, c, result.ok) : '';
       hud();
       stage.hover(Stage.NONE);
-      if (c !== E.TIMEOUT) stage.send(c, result.ok ? 'relief' : 'shame');
+      if (c !== E.TIMEOUT) stage.send(c, happy ? 'relief' : 'shame', said);
       else stage.mood('shame');
 
       if (result.ok) {
-        banner('CORRECT!', true);
-        say(['inverse', '+' + result.points / result.multiplier + (result.multiplier > 1 ? '  x' + result.multiplier : '')],
-          result.healed ? 'Ten in a row. Dignity restored.' : lines.right(why === 'room' && spots.room >= 3 ? 'far' : why));
+        banner(words.yes(left), true);
+        var points = make('p');
+        points.append(make('span', 'inverse', '+' + result.points / result.multiplier + (result.multiplier > 1 ? '  x' + result.multiplier : '')));
+        if (said && !stage.headroom()) points.append(make('span', 'dim', ' "' + said + '"')); // no room for it up there
+        say(points, result.healed ? words.healed : words.right(why, spots));
         audio.play('right');
-        audio.play(c === scene.slots.length ? 'door' : 'flush');
+        audio.play(left ? 'door' : isJake ? 'chat' : 'flush');
         if (result.healed) audio.play('heal');
         else if (E.multiplier(run.streak) > before) audio.play('streak');
         if (result.healed) ui.dignity.querySelectorAll('svg')[run.dignity - 1].classList.add('won');
@@ -606,12 +648,12 @@
         enter('right');
       } else {
         stage.blink(result.best);
-        banner(c === E.TIMEOUT ? 'TOO LATE' : 'WRONG!', false);
+        banner(c === E.TIMEOUT ? 'TOO LATE' : words.no(result.reason), false);
         var lesson = make('p');
         lesson.append(make('small', '', 'IT WAS '),
           make('span', 'inverse', result.best === scene.slots.length ? 'DOOR' : result.best + 1),
-          ' ' + lines.ruleFor(result.reason, why === 'squeeze' && spots.tie ? 'tie' : why, spots.room));
-        say(lines.wrong(result.reason), lesson, ['spoken', 'Press 2nd to go on.']);
+          ' ' + words.ruleFor(result.reason, why, spots));
+        say(words.wrong(result.reason), lesson, ['spoken', 'Press 2nd to go on.']);
         notice(run.over ? 'TAP TO FACE IT' : 'TAP TO GO ON', true);
         audio.play(c === E.TIMEOUT ? 'timeout' : 'wrong');
         buzz([60, 40, 60]);
@@ -628,13 +670,13 @@
     }
 
     function proceed() {
-      if (run.over) results(run, seed, moves, venue);
+      if (run.over) game.over(run, seed, moves, venue);
       else deal();
     }
 
     function quit() {
-      if (run.score) results(run, seed, moves, venue);
-      else menu();
+      if (run.score) game.over(run, seed, moves, venue);
+      else menu(isJake ? 2 : undefined);
     }
 
     /*
@@ -645,7 +687,7 @@
     function pause(byPhone) {
       if (run.over) return;
       if (!paused) {
-        var words = Array.prototype.slice.call(ui.say.childNodes);
+        var text = Array.prototype.slice.call(ui.say.childNodes);
         var asked = ui.notice.textContent;
         var resume = function () {
           resumedAt = performance.now();
@@ -656,7 +698,7 @@
           guardBack(true);
           stage.covered = false;
           if (state === 'card') labelKeys(0); else labelScene(scene);
-          say.apply(null, words);
+          say.apply(null, text);
           notice(asked, true);
         };
         paused = numbered([
@@ -682,7 +724,8 @@
         since += lost || 0;
         pause(true);
       }
-      if (moves.length) stash(seed, moves, state === 'ask' ? (stoppedAt || performance.now()) - since : 0);
+      if (!moves.length) return;
+      stash({ v: rules.VERSION, seed: seed, moves: moves, spent: state === 'ask' ? (stoppedAt || performance.now()) - since : 0 });
     }
 
     go('rush', {
@@ -702,7 +745,7 @@
       frame: function (now) {
         if (stoppedAt) return;
         var t = now - since;
-        if (state === 'right' && t > RIGHT_MS) proceed();
+        if (state === 'right' && t > game.rest) proceed();
         if (state !== 'ask') return;
         var f = Math.max(0, t / scene.limit);
         if (f >= 1) {
@@ -720,11 +763,12 @@
       moves.forEach(function (move) {
         draw();
         inVenue++;
-        E.step(run, scene, move[0], move[1]);
+        rules.step(run, scene, move[0], move[1]);
       });
       if (run.over || saved.done) { quit(); return; }
     }
     guardBack(true);
+    ui.unit.textContent = words.unit;
     hud();
     deal(saved && Number(saved.spent));
     if (saved) pause(true);
@@ -732,29 +776,30 @@
 
   /*
    * Phones throw pages away while you are in another app. So whenever the page
-   * goes out of sight, whatever run is at stake is written down: `done` once
-   * only the name is missing. No arguments, and nothing is at stake any more.
+   * goes out of sight, whatever run is at stake is written down: `v` says which
+   * game it is, and `done` that only the name is missing. No arguments, and
+   * nothing is at stake any more.
    */
-  function stash(seed, moves, spent, done) {
-    save('run', moves ? JSON.stringify({
-      v: E.VERSION, seed: seed, moves: moves, spent: spent, done: Boolean(done), at: Date.now()
-    }) : '');
+  function stash(run) {
+    if (run) run.at = Date.now();
+    save('run', run ? JSON.stringify(run) : '');
   }
 
   // Back to where that was. False if there is nothing to go back to.
   function pickUp() {
     var saved = null;
     try { saved = JSON.parse(load('run')); } catch (e) { /* nothing there */ }
-    if (!saved || saved.v !== E.VERSION || !E.replay(saved.seed, saved.moves)) return false;
+    var game = saved && [RUSH, JAKE].find(function (g) { return g.rules.VERSION === saved.v; });
+    if (!game || !game.rules.replay(saved.seed, saved.moves)) return false;
     if (Date.now() - saved.at > DAY_MS) saved.done = true; // too long ago to play on, but the points still count
-    rush(saved);
+    play(game, saved);
     return true;
   }
 
-  function drawDignity(left) {
+  function drawDignity(left, label) {
     ui.dignity.textContent = '';
-    ui.dignity.setAttribute('aria-label', left + ' dignity left');
-    ui.dignity.append(make('small', '', 'DIGNITY'));
+    ui.dignity.setAttribute('aria-label', left + ' ' + label.toLowerCase() + ' left');
+    ui.dignity.append(make('small', '', label));
     for (var i = 0; i < E.MAX_DIGNITY; i++) {
       var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', '0 0 7 6');
@@ -778,7 +823,9 @@
     ui.panel.textContent = '';
     ui.panel.append(box);
     go('page', { key: list.key });
-    ui.aloud.textContent = nodes.map(function (n) { return n.tagName === 'FORM' ? '' : n.textContent; }).join('. ');
+    ui.aloud.textContent = nodes.map(function (n) {
+      return n.tagName === 'FORM' || !n.innerText ? '' : n.innerText.replace(/\s+/g, ' ');
+    }).join('. ');
     labelKeys(list.count, 'Back');
     return list;
   }
@@ -838,7 +885,7 @@
     ], [
       ['PLAY AGAIN', leaveTo(rush)],
       ['HIGH SCORES', leaveTo(scores)],
-      ['SHARE', function () { share('I scored ' + fmt(run.score) + ' in The Urinal Game. Rank: ' + title + '.'); }],
+      ['SHARE', function () { share('I scored ' + fmt(run.score) + ' in The Urinal Game. Rank: ' + title + '.', list, 2); }],
       ['MENU', leaveTo(menu)]
     ], leaveTo(menu), HASTE_MS);
 
@@ -859,7 +906,7 @@
     }
     screen.hide = function () {
       keep();
-      if (board.online && isBest()) stash(seed, moves, 0, true);
+      if (board.online && isBest()) stash({ v: E.VERSION, seed: seed, moves: moves, spent: 0, done: true });
     };
     audio.play('over');
   }
@@ -940,13 +987,12 @@
     return form;
   }
 
-  function share(text) {
-    var url = document.querySelector('link[rel=canonical]').href;
+  // Where there is nothing to share with, the text is copied and item `i` of the
+  // menu says so. `page` is the part of the game that the link opens.
+  function share(text, list, i, page) {
+    var url = document.querySelector('link[rel=canonical]').href + (page || '');
 
-    function done(ok) {
-      var b = ui.panel.querySelectorAll('.menu button')[2];
-      if (b) b.querySelector('b').textContent = ok ? 'COPIED' : 'COULD NOT COPY';
-    }
+    function done(ok) { list.rename(i, ok ? 'COPIED' : 'COULD NOT COPY'); }
 
     // In-app browsers often have the new way to copy and then refuse it.
     function copyTheOldWay() {
@@ -1052,6 +1098,78 @@
     }
   }
 
+  // ------------------------------------------------------------------- jake
+
+  // Jake himself with something next to him.
+  function withJake(sad, nodes) {
+    var row = make('div', 'jake');
+    var canvas = make('canvas');
+    var text = make('div');
+    var lcd = new UG.Lcd(canvas);
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', sad ? 'Jake, let down' : 'Jake: great hair, full beard, blue pullover, huge grin');
+    lcd.resize(UG.jake.portrait[0].length, UG.jake.portrait.length);
+    nodes.forEach(function (n) { text.append(n); });
+    row.append(canvas, text);
+    return {
+      node: row,
+      draw: function (now, dt) {
+        lcd.clear();
+        UG.art.drawPortrait(lcd, sad, calm ? 0 : now);
+        lcd.present(dt);
+      }
+    };
+  }
+
+  // Everything there is to know about him, on one page. A shared run links to it.
+  var JAKE_PAGE = '#jake';
+
+  function meetJake() {
+    var best = Number(load('jake')) || 0;
+    var head = make('p', 'head');
+    var who = withJake(false, [make('p', '', lines.jake.quip())]);
+    head.append(make('span', '', 'JAKE MODE'), make('small', '', best ? 'BEST ' + fmt(best) : ''));
+    page([head, who.node, make('p', '', 'Make everybody squirm:'), ruleList(lines.jake.short, '-')],
+      [['PLAY', jake], ['MENU', back]], back);
+    screen.frame = who.draw;
+
+    function back() { menu(2); }
+  }
+
+  // Nothing to post and no name to ask for: his best stays on this device.
+  function jakeResults(run) {
+    guardBack(false);
+    var best = Number(load('jake')) || 0;
+    var title = lines.jake.title(run.score);
+    var guys = fmt(run.guys) + (run.guys === 1 ? ' guy' : ' guys');
+    if (run.score > best) save('jake', String(run.score));
+    var who = withJake(run.over && !run.won, [
+      make('p', '', title),
+      make('p', 'small', guys.toUpperCase() + ' BOTHERED'),
+      make('p', 'small dim', run.score > best ? 'NEW BEST' : best ? 'BEST ' + fmt(best) : '')
+    ]);
+    var list = page([
+      make('p', 'center', run.won ? lines.jake.won : run.over ? lines.jake.over : 'NERVE: ' + run.dignity + ' LEFT'),
+      make('p', 'big center', fmt(run.score)),
+      who.node
+    ], [
+      ['PLAY AGAIN', jake],
+      ['SHARE', function () {
+        share('Jake stood right next to ' + guys + ' in The Urinal Game. Nobody had asked. ' +
+          fmt(run.score) + ' points. Rank: ' + title + '.', list, 1, JAKE_PAGE);
+      }],
+      ['MENU', function () { menu(2); }]
+    ], function () { menu(2); }, HASTE_MS);
+    screen.frame = who.draw;
+    audio.play('over');
+  }
+
+  // What he says to whoever he ends up next to.
+  function opener(slots, at, right) {
+    var near = [slots[at - 1], slots[at + 1]];
+    return lines.jake.says(!right ? 'pal' : near.indexOf(E.TALKER) >= 0 ? 'talker' : near.indexOf(E.BIG) >= 0 ? 'big' : 'any');
+  }
+
   // ------------------------------------------------------------------ rules
 
   var RULE_CARDS = [
@@ -1061,8 +1179,16 @@
     { rule: 'leave', slots: [0, 1, 0, 1, 0, 1], text: 'All three are boxed in. Use the door.' },
     { rule: 'big', slots: [0, 2, 0, 0, 1, 1], text: 'A regular neighbor beats The Big Guy.' },
     { rule: 'talker', slots: [4, 0, 0, 0, 0, 1], text: 'He talks. 4 is the closest you should ever get.' },
-    { rule: '', title: 'OUT OF ORDER', slots: [0, 3, 1, 0, 0, 1], text: 'You cannot use it, but nobody is on it. It is a gap.' }
+    { rule: '', title: 'OUT OF ORDER', slots: [0, 3, 1, 0, 0, 1], text: 'You cannot use it, but nobody is on it. It is a gap.' },
+    { jake: true, title: 'JAKE MODE', slots: [0, 1, 0, 0, 1, 0], text: 'Forget all of that. Jake plays it backwards.' },
+    { jake: true, rule: 'beside', slots: [1, 0, 0, 0, 0, 0] },
+    { jake: true, rule: 'between', slots: [0, 1, 0, 1, 0, 0] },
+    { jake: true, rule: 'tie', slots: [0, 0, 1, 0, 0, 0] },
+    { jake: true, rule: 'leave', slots: [0, 0, 0, 0, 0, 0] },
+    { jake: true, rule: 'big', slots: [2, 0, 0, 1, 0, 1] },
+    { jake: true, rule: 'talker', slots: [0, 0, 4, 0, 1, 0] }
   ];
+  var JAKE_CARD = RULE_CARDS.findIndex(function (c) { return c.jake; });
 
   function rules() {
     var at = 0;
@@ -1071,25 +1197,29 @@
 
     function draw() {
       var c = RULE_CARDS[at];
-      stage.show({ slots: c.slots, looks: [12, 47, 5, 31, 8, 22], door: 'R' }, 'classic', { empty: true });
+      var best = (c.jake ? J : E).analyze(c.slots, 'R').best;
+      stage.show({ slots: c.slots, looks: [12, 47, 5, 31, 8, 22], door: 'R' }, 'classic',
+        c.jake ? { jake: true, at: c.rule ? best : undefined } : { empty: true });
       placeKeys();
-      stage.blink(E.analyze(c.slots, 'R').best);
+      if (!c.jake || c.rule === 'leave') stage.blink(best); // otherwise he is standing there
       say(['spoken', describe({ slots: c.slots, door: 'R' })],
-        ['inverse', c.rule ? 'RULE ' + (at + 1) + ': ' + lines.rules[c.rule] : c.title], c.text,
+        ['inverse', !c.rule ? c.title : c.jake ? 'JAKE ' + (at - JAKE_CARD) + ': ' + lines.jake.rules[c.rule] :
+          'RULE ' + (at + 1) + ': ' + lines.rules[c.rule]],
+        c.text || lines.jake.cards[c.rule],
         ['dim', (at + 1) + '/' + RULE_CARDS.length + (at + 1 < RULE_CARDS.length ? '  TAP FOR NEXT' : '  TAP TO CLOSE')]);
     }
 
     function turn(by) {
       if (performance.now() - openedAt < GHOST_MS) return;
       at += by;
-      if (at < 0 || at >= RULE_CARDS.length) { menu(3); return; }
+      if (at < 0 || at >= RULE_CARDS.length) { menu(4); return; }
       audio.play('move');
       draw();
     }
 
     go('rules', {
       key: function (k) {
-        if (k === 'CLEAR' || k === 'DOOR') menu(3);
+        if (k === 'CLEAR' || k === 'DOOR') menu(4);
         else turn(k === 'LEFT' ? -1 : 1);
       },
       pick: function () { turn(1); },
@@ -1334,11 +1464,13 @@
       if (dt < 10) return; // 120 Hz screens do not need 120 redraws
       wakeUp(now);
       last = now;
-      if (screen.frame) screen.frame(now);
+      if (screen.frame) screen.frame(now, dt);
       if (ui.stage.clientHeight) stage.draw(now, dt);
     });
 
-    if (!pickUp()) menu();
+    if (!pickUp()) {
+      if (location.hash === JAKE_PAGE) meetJake(); else menu();
+    }
     board.flush();
     window.addEventListener('online', function () { board.flush(); });
     if (/^https?:$/.test(location.protocol)) {
